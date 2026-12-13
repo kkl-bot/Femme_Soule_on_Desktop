@@ -1,0 +1,252 @@
+"""Render the drinks, idle, both endings, patrol and edge hiding without a desktop."""
+
+import os
+from pathlib import Path
+from random import Random
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["QT_SCALE_FACTOR"] = "1"
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from PIL import Image
+from PySide6.QtCore import QPointF, QRect, QRectF
+from PySide6.QtGui import QColor, QFontDatabase, QImage, QPainter
+from PySide6.QtWidgets import QApplication
+
+from src.assets import Assets
+from src.animations import Idle
+from src.behavior import Behavior
+from src.layout import Layout, ORDER_SIDE
+from src.roam import Roamer
+from src.scene import Desk
+from src.session import Session
+from src.settings import Settings
+
+
+STEP_MS = 40
+OUTPUT = ROOT / "output" / "preview"
+
+
+def capture(width, height, *windows):
+    canvas = QImage(width, height, QImage.Format_RGBX8888)
+    canvas.fill(QColor("#f7efe4"))
+    with QPainter(canvas) as painter:
+        for window in windows:
+            if window.isVisible():
+                window.render(painter, window.pos())
+    return canvas
+
+
+def idle(assets):
+    behavior = Behavior(0, Random(18))
+    behavior.buzz.add(13, 0)
+    desk = Desk(assets, behavior, Settings(percent=150))
+    space = Layout(QPointF(300, 300), 1.5, QRectF())
+    try:
+        # Show the first 2.4 seconds of six two-minute windows, at original speed.
+        for ms in range(0, 6 * 2400, STEP_MS):
+            window, offset = divmod(ms, 2400)
+            now = Idle.SECONDS * window + offset / 1000
+            behavior.tick(now)
+            desk.present(space, now)
+            yield capture(600, 326, desk)
+    finally:
+        desk.hide()
+
+
+def drinks(assets):
+    behavior = Behavior(0, Random(9))
+    desk = Desk(assets, behavior, Settings(percent=120))
+    # The side menu and the result above the counter share a fixed camera.
+    view = ORDER_SIDE.united(QRectF(-176, -330, 352, 330)).adjusted(-14, -14, 14, 14)
+    space = Layout(view.topLeft() * -1.2, 1.2, ORDER_SIDE)
+    size = (view.size() * space.scale).toSize()
+    # Dwell times include the complete 2.8 s toss and 4.33 s photo animation.
+    # Highlight the next control in the last 400 ms of each shot.
+    sequence = (
+        ("bell", 1680), ("page:luck", 1400), ("page:special", 1400),
+        ("page:luck", 920), ("coin", 4320), ("cancel", 480),
+        ("bell", 1080), ("page:special", 1120), ("photo", 5760), ("cancel", 480),
+        ("bell", 1480), ("reset_buzz", 1200), ("cancel", 480),
+    )
+    start = 0
+    try:
+        for i, (action, duration) in enumerate(sequence):
+            if not behavior.action(action, start / 1000):
+                raise RuntimeError(f"Rejected preview action {action} at {start} ms")
+            next_action = sequence[i + 1][0] if i + 1 < len(sequence) else ""
+            for offset in range(0, duration, STEP_MS):
+                now = (start + offset) / 1000
+                behavior.tick(now)
+                desk.hover = next_action if duration - offset <= 400 else ""
+                desk.present(space, now)
+                yield capture(size.width(), size.height(), desk)
+            start += duration
+    finally:
+        desk.hide()
+
+
+def edge_hide(assets):
+    # Give each side one wave and two tosses at native speed. Skip only the
+    # long wait between clips by advancing the age of this simulated hide.
+    now = 0.0
+    screen = QRect(0, 0, 492, 254)
+    sides = ("bottom", "left", "top", "right")
+    restore_at = 800 + len(sides) * 2600
+    with (patch.object(Settings, "load", return_value=Settings(percent=120)),
+          patch.object(Session, "_check_desktop")):
+        session = Session(assets, None, clock=lambda: now, fullscreen=lambda _: False)
+        session.screen = SimpleNamespace(availableGeometry=lambda: screen)
+        session.space = Layout(QPointF(246, 236), 1.2, QRectF())
+        try:
+            for ms in range(0, restore_at + 800, STEP_MS):
+                now = ms / 1000
+                if ms == 800:
+                    session.set_hidden(True)
+                if 800 <= ms < restore_at:
+                    side, offset = divmod(ms - 800, 2600)
+                    session.settings.edge = sides[side]
+                    if offset == 0:
+                        session.hidden_since = now
+                    elif offset == 1000:
+                        session.hidden_since = now - 120
+                if ms == restore_at:
+                    session.action("restore")
+                session.refresh()
+                yield capture(screen.width(), screen.height(), *session.surfaces)
+        finally:
+            session.stop()
+
+
+def play(assets, seed, player_wins):
+    behavior = Behavior(0, Random(seed))
+    desk = Desk(assets, behavior, Settings(percent=150))
+    layout = Layout(QPointF(300, 396), 1.5, QRectF())
+    behavior.action("cup", 0)
+    seen = {}
+    finished = None
+    try:
+        for ms in range(0, 30000, STEP_MS):
+            now = ms / 1000
+            behavior.tick(now)
+            game = behavior.game
+            if game and game.phase == "choose":
+                select = min if player_wins else max
+                chosen = select(game.cups(now), key=lambda cup: cup.value)
+                if now - game.phase_started >= .20:
+                    desk.hover = f"pick{chosen.slot}"
+                if now - game.phase_started >= .68:
+                    behavior.action(desk.hover, now)
+                    desk.hover = ""
+                    if game.won is not player_wins:
+                        raise RuntimeError("Unexpected outcome")
+            if game:
+                seen[game.phase] = behavior.clip
+            elif finished is None:
+                finished = ms
+            elif ms - finished >= 720:
+                if list(seen) != ["show", "shuffle", "choose", "cheers", "drink", "result"]:
+                    raise RuntimeError(seen)
+                print(" -> ".join(seen.values()))
+                return
+            desk.present(layout, now)
+            yield capture(600, 426, desk)
+        raise RuntimeError("Round did not end")
+    finally:
+        desk.hide()
+
+
+def trip(assets):
+    # Simulate only the external inputs. Session still times the departure,
+    # bounce, held pose, smoke and bow; its two real windows paint each frame.
+    now = 0.0
+    with (patch.object(Settings, "load", return_value=Settings(percent=150)),
+          patch("src.roam.visible_windows", return_value=[]),
+          patch("src.session.QCursor") as cursor):
+        cursor.pos.return_value = QPointF(-500, -500)
+        session = Session(assets, None, clock=lambda: now, fullscreen=lambda _: False)
+        session.screen = SimpleNamespace(availableGeometry=lambda: QRect(20, 0, 920, 336))
+        session.space = Layout(QPointF(666, 312), 1.5, QRectF())
+        session.last_screen_check = float("inf")  # Keep the synthetic work area.
+        session.roamer = Roamer(Random(1))
+        first_direction = turn = None
+        phases = []
+        try:
+            for ms in range(0, 15000, STEP_MS):
+                now = ms / 1000
+                if ms == 440 and not session.leave("screen"):
+                    raise RuntimeError("No path")
+                if turn is not None and session.phase == "away":
+                    if ms - turn >= 1600:
+                        cursor.pos.return_value = session.roamer.point
+                    if ms - turn >= 1920:
+                        session.recall()
+                session.refresh()
+                if not phases or phases[-1] != session.phase:
+                    phases.append(session.phase)
+                if session.phase == "away":
+                    right = session.walker.pose.facing_right
+                    if first_direction is None:
+                        first_direction = right
+                    elif right != first_direction and turn is None:
+                        turn = ms
+                if session.phase == "home" and turn is not None and now - session.since >= .64:
+                    if phases != ["home", "leaving", "away", "puff", "bow", "home"]:
+                        raise RuntimeError(phases)
+                    print(" -> ".join(phases))
+                    return
+                yield capture(960, 336, session.walker, session.desk)
+            raise RuntimeError("Trip did not end")
+        finally:
+            session.stop()
+
+
+def encode(name, source):
+    frames, delays = [], []
+    for frame in source:
+        if frames and frames[-1] == frame:
+            delays[-1] += STEP_MS
+        else:
+            frames.append(frame)
+            delays.append(STEP_MS)
+    # Use one GIF palette for the entire scene to keep the stationary art
+    # from shimmering. Collect a sparse sample of actual QPainter pixels.
+    pixels = b"".join(f.constBits().cast("I")[::53].tobytes() for f in frames)
+    palette = Image.frombytes("RGB", (len(pixels) // 4, 1), pixels, "raw", "RGBX").quantize()
+    for index, frame in enumerate(frames):
+        rgb = Image.frombytes("RGB", (frame.width(), frame.height()), frame.constBits(), "raw", "RGBX")
+        frames[index] = rgb.quantize(palette=palette, dither=Image.Dither.NONE)
+    output = OUTPUT / f"{name}.gif"
+    frames[0].save(output, save_all=True, append_images=frames[1:], duration=delays,
+                   loop=0, disposal=1, optimize=False)
+    print(output, sum(delays), "ms")
+
+
+def main():
+    app = QApplication([])
+    if app.platformName() != "offscreen":
+        raise RuntimeError("Offscreen Qt platform required")
+    fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    for font in ("msyh.ttc", "msyhbd.ttc", "consola.ttf", "consolab.ttf"):
+        QFontDatabase.addApplicationFont(str(fonts / font))
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    assets = Assets()
+    if "--drinks-only" in sys.argv:
+        encode("酒单", drinks(assets))
+        return
+    encode("边缘隐藏", edge_hide(assets))
+    if "--edge-only" in sys.argv:
+        return
+    encode("酒单", drinks(assets))
+    encode("待机轮换", idle(assets))
+    encode("她输了", play(assets, 118, True))
+    encode("她赢了", play(assets, 23, False))
+    encode("巡游", trip(assets))
+
+
+if __name__ == "__main__":
+    main()

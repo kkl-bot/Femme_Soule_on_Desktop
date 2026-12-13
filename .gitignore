@@ -1,0 +1,41 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+/build/
+/dist/
+/tmp/
+
+# Local artwork, source material, generated previews and documents
+/assets/
+/reference/
+/output/
+*.gif
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.ico
+*.psd
+*.aseprite
+*.svg
+*.rcc
+*.qrc
+
+# Distributables may contain bundled artwork
+*.exe
+*.zip
+*.msi
+*.cab
+*.7z
+
+# Local configuration
+.env
+.env.*
+.idea/
+.vscode/
+.check/
+.check-unused.json
+Thumbs.db
+Desktop.ini

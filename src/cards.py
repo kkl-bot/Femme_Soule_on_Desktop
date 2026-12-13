@@ -1,0 +1,282 @@
+"""Painter controls for the bar. All positions share the table's coordinate space."""
+
+from functools import lru_cache
+from math import ceil
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+
+from .behavior import RESPONSES, STAMPS, VISIT
+from .drinks import DRINKS, MENU, PAGES
+
+INK = "#2b1c35"
+PLUM = "#42293e"
+CREAM = "#fff5e2"
+PINK = "#ffaabb"
+GOLD = "#efbc70"
+MUTED = "#debccd"
+WINE = "#8f3652"
+CENTER = Qt.AlignmentFlag.AlignCenter
+LEFT = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+RIGHT = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight
+
+
+@lru_cache(maxsize=32)
+def face(px, bold, mono=False):
+    font = QFont("Consolas" if mono else "Microsoft YaHei UI")
+    font.setPixelSize(px)
+    font.setWeight(QFont.Weight.Bold if bold else QFont.Weight.Normal)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    return font
+
+
+class Cards:
+    def __init__(self, painter: QPainter, hover: str, buttons: dict):
+        self.p = painter
+        self.hover = hover
+        self.buttons = buttons
+        self.p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+
+    def box(self, rect, color=INK, border=None, radius=7):
+        self.p.setPen(QPen(QColor(border), 1) if border else Qt.PenStyle.NoPen)
+        self.p.setBrush(QColor(color))
+        self.p.drawRoundedRect(rect, radius, radius)
+
+    def text(self, rect, value, size=13, color=CREAM, bold=False, align=CENTER, mono=False):
+        self.p.setPen(QColor(color))
+        self.p.setFont(face(size, bold, mono))
+        self.p.drawText(rect, align, value)
+
+    def spark(self, x, y, r=6, color=GOLD):
+        self.p.setPen(Qt.PenStyle.NoPen)
+        self.p.setBrush(QColor(color))
+        self.p.drawPolygon(QPolygonF([
+            QPointF(x + dx * r, y + dy * r)
+            for dx, dy in ((0,-1),(.24,-.25),(.85,0),(.24,.25),
+                           (0,1),(-.24,.25),(-.85,0),(-.24,-.25))
+        ]))
+
+    def panel(self, rect):
+        self.box(rect.translated(0, 3), "#7624142c", None, 11)
+        self.box(rect, INK, "#56354a", 11)
+        self.box(rect.adjusted(3, 3, -3, -3), INK, "#bc875f", 8)
+        self.buttons["_card"] = rect
+
+    def button(self, rect, key, label, primary=False):
+        over = key == self.hover
+        bg = ("#ffced4" if over else PINK) if primary else ("#68405a" if over else PLUM)
+        self.box(rect, bg, GOLD if over else None, 5)
+        self.text(rect, label, 13, INK if primary else CREAM, True)
+        self.buttons[key] = rect
+
+    def menu(self, rect, assets, return_to_sit, page, buzz):
+        self.panel(rect)
+        x, y = rect.x(), rect.y()
+        self.spark(x+19, y+20, 6)
+        self.text(QRectF(x+30, y+6, 42, 28), "酒单", 15, CREAM, True, LEFT)
+        accent = ("#93e2d0", GOLD, PINK)[buzz.level]
+        meter = QRectF(x+74, y+9, 96, 22)
+        self.box(meter, PLUM, radius=6)
+        self.text(meter, f"微醺 {buzz.value}/{buzz.MAX} · {'低中高'[buzz.level]}", 12, accent, True)
+        reset = QRectF(x+175, y+8, 43, 24)
+        if buzz.value:
+            self.button(reset, "reset_buzz", "重置")
+        else:
+            self.text(reset, "重置", 12, "#b693a5")
+        cancel = QRectF(x+224, y+8, 28, 26)
+        self.buttons["cancel"] = cancel
+        self.text(cancel, "×", 19, GOLD if self.hover == "cancel" else MUTED)
+        for i, (tag, label) in enumerate(PAGES.items()):
+            tab = QRectF(x+11+i*82, y+35, 78, 25)
+            key = "page:" + tag
+            self.buttons[key] = tab
+            if tag == page:
+                self.box(tab, GOLD, radius=5)
+            elif key == self.hover:
+                self.box(tab, "#68405a", radius=5)
+            self.text(tab, label, 13, INK if tag == page else CREAM, True)
+        items = MENU[page]
+        pitch = 168 / len(items)
+        for i, item in enumerate(items):
+            key, tint, detail = item.key, item.tint, item.detail
+            row = QRectF(x+11, y+65+pitch*i, 242, pitch-3)
+            self.buttons[key] = row
+            over = key == self.hover
+            self.box(row, "#62334c" if over else "#3c273f", tint if over else None, 5)
+            self.p.drawImage(QRectF(x+15, row.center().y()-16, 32, 32), assets.bottle(item.bottle))
+            if key == "soda" and return_to_sit:
+                detail = "回到陪坐"
+            cy = row.center().y()
+            self.text(QRectF(x+52, cy-19, 129, 20), item.name, 14, tint, True, LEFT)
+            self.text(QRectF(x+52, cy, 131, 18), detail, 12, CREAM, False, LEFT)
+            strength = QRectF(x+190, cy-11, 36, 22)
+            self.box(strength, "#301f35", radius=6)
+            self.text(strength, item.strength, 14, tint, True)
+            self.p.setPen(QPen(QColor(tint if over else "#ad8292"), 1.4))
+            self.p.drawPolyline(QPolygonF([QPointF(x+239+dx, row.center().y()+dy)
+                                          for dx, dy in ((0,-4), (4,0), (0,4))]))
+
+    def die(self, x, y, points, tint):
+        self.box(QRectF(x-15, y-15, 30, 30), CREAM, tint, 6)
+        dots = []
+        if points % 2:
+            dots.append((0, 0))
+        if points >= 2:
+            dots.extend(((-1, 1), (1, -1)))
+        if points >= 4:
+            dots.extend(((-1, -1), (1, 1)))
+        if points == 6:
+            dots.extend(((-1, 0), (1, 0)))
+        self.p.setPen(Qt.PenStyle.NoPen)
+        self.p.setBrush(QColor(WINE))
+        for dx, dy in dots:
+            self.p.drawEllipse(QPointF(x+8*dx, y+8*dy), 2.5, 2.5)
+
+    def serving(self, drink, assets, indicator, buzz):
+        self.panel(QRectF(-158, -269, 316, 74))
+        item = DRINKS[drink.key]
+        step = drink.step
+        self.text(QRectF(-99, -259, 106, 22), item.name, 14, item.tint, True, LEFT)
+        self.text(QRectF(6, -259, 68, 22), f"微醺 {buzz.value}/{buzz.MAX}", 12, MUTED, False, RIGHT)
+        line = step.text
+        if step.cue in ("die", "roll") and indicator:
+            self.die(-126, -232, indicator, item.tint)
+        elif step.cue in ("inhale", "exhale"):
+            seconds, radius = indicator
+            self.spark(-126, -232, radius, item.tint)
+            line = f"{line}   {seconds}"
+        elif step.cue == "countdown" and indicator <= 3:
+            self.box(QRectF(-144, -250, 36, 36), item.tint, radius=18)
+            self.text(QRectF(-144, -250, 36, 36), str(indicator), 22, INK, True)
+            line = "看这里，笑一个！"
+        else:
+            self.p.drawImage(QRectF(-146, -252, 40, 40), assets.bottle(item.bottle))
+        self.text(QRectF(-99, -236, 178, 29), line, 13, CREAM, False, LEFT)
+        self.button(QRectF(84, -259, 61, 24), "cancel", "收杯")
+        action = QRectF(84, -231, 61, 26)
+        if step.cue in ("ready", "flying"):
+            self.button(action, "grab", "接住", step.cue == "flying")
+        elif step.cue == "asleep":
+            self.button(action, "wake", "叫醒", True)
+        elif drink.result:
+            self.button(action, "again", "再来", True)
+        if step.cue == "pose":
+            for x in (-1, 1):
+                for y in (-1, 1):
+                    corner = QPointF(x*157, -104+y*80)
+                    self.p.setPen(QPen(QColor(GOLD), 2.5))
+                    self.p.drawPolyline(QPolygonF([corner-QPointF(x*16, 0), corner,
+                                                  corner-QPointF(0, y*16)]))
+            self.spark(108, -162, 10)
+            self.spark(-116, -149, 7)
+
+    def line(self, title, width=272, tint=CREAM):
+        rect = QRectF(-width/2, -234, width, 39)
+        self.panel(rect)
+        self.spark(rect.left()+17, -214.5, 5)
+        self.spark(rect.right()-17, -214.5, 5)
+        self.text(rect, title, 13, tint, True)
+
+    def game(self, game, now, message):
+        phase = game.phase
+        if phase == "cheers" and game.show_glasses(now):
+            self.line("你赢了，碰一杯！" if game.won else "这杯我赢啦！", 176, GOLD)
+            return
+        if phase in ("cheers", "drink", "result"):
+            self.panel(QRectF(-150, -241, 300, 46))
+            if phase == "result":
+                self.spark(-128, -218)
+                self.text(QRectF(-115, -237, 199, 38), message, 13, CREAM, True, LEFT)
+            else:
+                for cup in game.cups(now):
+                    x = -138 + cup.slot * 48
+                    rect = QRectF(x, -229, 44, 22)
+                    self.box(rect, {"你": "#a7eee0", "她": PINK}.get(cup.owner, CREAM), radius=5)
+                    self.text(rect, f"{cup.owner} {cup.value}".strip(), 13, INK, True)
+                if phase == "drink":
+                    self.text(QRectF(4, -237, 79, 19), "你赢了" if game.won else "她赢了", 13, GOLD, True)
+                    self.text(QRectF(4, -218, 79, 17), f"她喝下 {game.pour.strength}", 11, MUTED)
+                else:
+                    self.text(QRectF(10, -237, 69, 38), "你赢了" if game.won else "她赢了", 14, GOLD, True)
+            if phase == "cheers":
+                self.spark(111, -218, 9)
+            else:
+                self.button(QRectF(86, -231, 52, 26), "collect", "收杯")
+            return
+        self.panel(QRectF(-134, -241, 268, 46))
+        self.spark(-116, -218)
+        title = {"show": "记住点数，小的赢", "shuffle": "眼睛跟紧哦…",
+                 "choose": f"选一杯   {ceil(game.remaining(now)):02d} 秒"}[phase]
+        self.text(QRectF(-102, -237, 145, 38), title, 14, CREAM, True, LEFT)
+        self.button(QRectF(42, -231, 81, 26), "cancel", "取消这局")
+
+    def sitting(self, behavior, now):
+        if behavior.timer == "done":
+            rect = QRectF(78, -172, 40, 40)
+            self.buttons["star"] = rect
+            self.box(rect, PLUM if self.hover == "star" else INK, GOLD, 20)
+            self.spark(98, -152, 14)
+            self.spark(108, -162, 4, CREAM)
+            return
+        left = ceil(behavior.remaining(now))
+        self.panel(QRectF(-129, -241, 258, 46))
+        self.spark(-110, -218, 6, "#a6e5ff")
+        paused = behavior.timer == "paused"
+        self.text(QRectF(-100, -237, 48, 38), "已暂停" if paused else "陪坐", 12, MUTED)
+        self.text(QRectF(-51, -237, 58, 38), f"{left//60:02d}:{left%60:02d}", 17, CREAM, True, mono=True)
+        self.button(QRectF(16, -231, 48, 26), "resume" if paused else "pause", "继续" if paused else "暂停")
+        self.button(QRectF(70, -231, 48, 26), "end", "结束")
+
+    def question(self, title, positive, negative, key="confirm"):
+        self.panel(QRectF(-119, -276, 238, 81))
+        self.text(QRectF(-106, -270, 212, 33), title, 15, CREAM, True)
+        self.button(QRectF(-105, -235, 101, 28), "cancel", negative)
+        self.button(QRectF(4, -235, 101, 28), key, positive, True)
+
+    def stamps(self):
+        self.panel(QRectF(-128, -277, 256, 82))
+        self.text(QRectF(-112, -272, 224, 33), "给今天盖个章吧", 15, CREAM, True)
+        for i, stamp in enumerate(STAMPS):
+            self.button(QRectF(-114 + i*78, -236, 72, 29), stamp, stamp)
+
+    def closing(self, stamp, remember):
+        self.panel(QRectF(-128, -322, 256, 127))
+        self.p.save()
+        self.p.translate(-80, -278)
+        self.p.rotate(-9)
+        self.box(QRectF(-31, -31, 62, 62), "#ffebcc", GOLD, 31)
+        self.box(QRectF(-27, -27, 54, 54), "#ffebcc", WINE, 27)
+        self.text(QRectF(-25, -15, 50, 30), stamp, 14, WINE, True)
+        self.spark(0, -16, 4, WINE)
+        self.spark(0, 16, 4, WINE)
+        self.p.restore()
+        self.text(QRectF(-34, -304, 147, 26), "今天就到这里？", 15, CREAM, True, LEFT)
+        hint = RESPONSES[VISIT] if stamp == VISIT else "下次还给你留着。"
+        if not remember:
+            hint = "这次不保存杯垫。"
+        self.text(QRectF(-34, -275, 147, 22), hint, 13, MUTED, False, LEFT)
+        self.button(QRectF(-113, -237, 109, 29), "cancel", "再坐会儿")
+        self.button(QRectF(4, -237, 109, 29), "confirm", "确认打烊", True)
+
+    def overlay(self, b, now, order_rect, assets, remember, hint, indicator=None):
+        if b.mode == "order":
+            self.menu(order_rect, assets, b.return_to_sit, b.page, b.buzz)
+        elif b.mode == "drink":
+            self.serving(b.drink, assets, indicator, b.buzz)
+        elif b.mode == "game":
+            self.game(b.game, now, b.message)
+        elif b.mode == "sit":
+            self.sitting(b, now)
+        elif b.mode == "confirm_game":
+            self.question("先结束陪坐？", "结束并开局", "继续陪坐")
+        elif b.mode == "offer":
+            self.question("陪坐结束，碰一杯？", "好呀", "再坐会儿", "rose")
+        elif b.mode == "stamp":
+            self.stamps()
+        elif b.mode == "close":
+            self.closing(b.stamp, remember)
+        elif b.message:
+            self.line(b.message, 296)
+        elif hint:
+            self.line(hint, max(116, 56 + len(hint) * 13), GOLD)
