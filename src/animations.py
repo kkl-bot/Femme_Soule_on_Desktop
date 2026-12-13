@@ -73,12 +73,15 @@ class Rotation:
         self._bags = {}
         self._last = {}
 
-    def draw(self, choices: tuple[str, ...]) -> str:
+    def draw(self, choices: tuple[str, ...], *, lead_first: bool = False) -> str:
         bag = self._bags.setdefault(choices, [])
         if not bag:
             bag.extend(choices)
             self.rng.shuffle(bag)
-            if bag[-1] == self._last.get(choices):
+            if lead_first and choices not in self._last:
+                first = bag.index(choices[0])
+                bag[first], bag[-1] = bag[-1], bag[first]
+            elif bag[-1] == self._last.get(choices):
                 bag[0], bag[-1] = bag[-1], bag[0]
         self._last[choices] = bag.pop()
         return self._last[choices]

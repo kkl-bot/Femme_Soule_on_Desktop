@@ -20,11 +20,13 @@ from PySide6.QtWidgets import QApplication
 from src.assets import Assets
 from src.animations import Idle
 from src.behavior import Behavior
+from src.cards import Cards, GOLD, INK, PINK, PLUM
 from src.layout import Layout, ORDER_SIDE
-from src.roam import Roamer
-from src.scene import Desk
+from src.roam import PEEK_SECONDS, Roamer
+from src.scene import Desk, Walker
 from src.session import Session
 from src.settings import Settings
+from src.windows import Window
 
 
 STEP_MS = 40
@@ -88,6 +90,35 @@ def drinks(assets):
             start += duration
     finally:
         desk.hide()
+
+
+def tabletop(assets):
+    """One visit with a six-second sitting timer, only on this preview instance."""
+    now = 0.0
+    with (patch.object(Settings, "load", return_value=Settings(percent=150)),
+          patch.object(Session, "_check_desktop")):
+        session = Session(assets, None, clock=lambda: now, fullscreen=lambda _: False)
+        session.space = Layout(QPointF(280, 500), 1.5, ORDER_SIDE)
+        session.behavior.SIT_SECONDS = 6
+        actions = {
+            640: ("bell", "soda"),
+            7120: ("star",),
+            8360: ("rose",),
+            10320: ("搞定了",),
+            11920: ("cup",),
+            14560: ("cancel",),
+            15520: ("bell", "tea"),
+            16880: ("confirm",),
+        }
+        try:
+            for ms in range(0, 18560, STEP_MS):
+                now = ms / 1000
+                session.refresh()
+                for key in actions.get(ms, ()):
+                    session.action(key)
+                yield capture(560, 516, session.desk)
+        finally:
+            session.stop()
 
 
 def edge_hide(assets):
@@ -205,6 +236,51 @@ def trip(assets):
             session.stop()
 
 
+def window_trip(assets):
+    """Show four separate trips, snapping the same host to its edge mid-walk."""
+    area = QRect(0, 0, 600, 552)
+    screen = SimpleNamespace(availableGeometry=lambda: area)
+    frame = QRectF(area).adjusted(144, 144, -144, -144)
+    back = Window(2, frame.translated(26, 26))
+    walker = Walker(assets)
+    try:
+        with patch("src.roam.visible_windows") as windows:
+            for i, (dx, dy) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
+                # Fix only the choice of edge and starting phase.
+                rng = SimpleNamespace(choice=lambda paths, index=i: paths[index], random=lambda: .04)
+                roamer = Roamer(rng)
+                for ms in range(0, 2800, STEP_MS):
+                    snapped = ms >= 1440
+                    rect = frame.translated(144 * dx, 144 * dy) if snapped else frame
+                    windows.return_value = [Window(1, rect), back]
+                    if ms == 0:
+                        roamer.start(screen, QRectF(), 1, "window")
+                    elif ms == 1440:
+                        roamer.refresh(screen, QRectF(), 1)
+                    age = ms / 1000
+                    if age > PEEK_SECONDS:
+                        roamer.step(min(age - PEEK_SECONDS, STEP_MS / 1000), QPointF(-500, -500))
+                    pose = roamer.pose(age)
+                    expected_angle = (i * 90 + (180 if snapped else 0)) % 360
+                    if roamer.host != 1 or pose.angle != expected_angle:
+                        raise RuntimeError("Unexpected window or edge orientation")
+                    walker.present(roamer.point, 1, pose)
+                    canvas = capture(area.width(), area.height())
+                    with QPainter(canvas) as painter:
+                        ui = Cards(painter, "", {})
+                        ui.box(back.rect, "#e4cdcc", "#cbacb4", 10)
+                        ui.box(rect, INK, radius=10)
+                        ui.box(rect.adjusted(3, 28, -3, -3), PLUM, radius=8)
+                        for j, color in enumerate((PINK, GOLD, "#93e2d0")):
+                            ui.box(QRectF(rect.x() + 12 + j * 14, rect.y() + 10, 8, 8), color, radius=4)
+                        label = "上右下左"[i] + "沿 · " + ("内侧" if snapped else "外侧")
+                        ui.text(rect, label, 17, GOLD, True)
+                        walker.render(painter, walker.pos())
+                    yield canvas
+    finally:
+        walker.hide()
+
+
 def encode(name, source):
     frames, delays = [], []
     for frame in source:
@@ -235,6 +311,12 @@ def main():
         QFontDatabase.addApplicationFont(str(fonts / font))
     OUTPUT.mkdir(parents=True, exist_ok=True)
     assets = Assets()
+    if "--window-only" in sys.argv:
+        encode("贴边巡游", window_trip(assets))
+        return
+    if "--table-only" in sys.argv:
+        encode("动态酒桌", tabletop(assets))
+        return
     if "--drinks-only" in sys.argv:
         encode("酒单", drinks(assets))
         return
@@ -242,6 +324,7 @@ def main():
     if "--edge-only" in sys.argv:
         return
     encode("酒单", drinks(assets))
+    encode("动态酒桌", tabletop(assets))
     encode("待机轮换", idle(assets))
     encode("她输了", play(assets, 118, True))
     encode("她赢了", play(assets, 23, False))

@@ -1,8 +1,20 @@
 # 留一杯 · 桌角小酒馆
 
-一只住在 Windows 桌面右下角的 Femme·Soule 桌宠。点一杯蜂蜜酒，让她陪你专注 25 分钟。忙完了，碰个杯，给今天盖个「搞定了」的章。放着不管，她偶尔也会沿着你的窗口散步。
+> 「只喝一杯？好呀。……又没说只能碰一次，对吧？」
+
+梵·醺儿（Femme Soule）把万魔殿的一角搬到了你的 Windows 桌面。点一杯蜂蜜酒，让她陪你专注 25 分钟。忙完了，碰个杯，给今天盖个「搞定了」的章。放着不管，她偶尔也会沿着你的窗口散步。
 
 **[下载 Windows x64 安装包](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/latest/download/Femme-Soule-Desktop-Setup-x64.exe)**　·　[版本记录与校验值](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases)　·　[反馈问题](https://github.com/kkl-bot/Femme_Soule_on_Desktop/issues)
+
+## 版本更新
+
+### [v0.2.0 · 窗边散步与动态酒桌](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/tag/v0.2.0)　2026-12-14
+
+- **修正窗口巡游**　右键选「离桌巡游 → 沿窗口边缘走」。她会跟随主屏最靠前的普通窗口，在四条边里选一条往返。外侧空间不足时，她会翻到同一条边的内侧，身影底边仍贴着窗框。
+- **酒桌记住了这一杯**　点什么酒，桌上就摆哪一瓶。猜杯时暂时收起酒瓶，碰杯后留下盖章的杯垫。陪坐时沙漏跟着计时走，打烊时烛火慢慢熄灭。
+- **更多桌边对白**　梵·醺儿会叫你「Darling」。摸头、双戳、猜杯、碰杯和出门散步都有新回应。开启「记住杯垫」后，下次开门还能听她接着上次的印章聊下去。
+
+从 [v0.1.0](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/tag/v0.1.0) 升级时，先右键托盘酒杯选择「退出留一杯」，再运行新版安装包即可。无需卸载，原有设置会保留。
 
 ## 第一次开门
 
@@ -24,10 +36,26 @@
 | 点一杯 | 点铃铛、上半身或桌上沙漏。在「常点」「试手气」「特调」之间切换。按 `Esc` 或 8 秒不选会收起酒单。 |
 | 猜一杯 | 点桌上的酒杯。记住点数，洗杯后 15 秒内选一杯，点数低的赢。 |
 | 藏到屏幕边缘 | 右键选「隐藏酒桌」，或左键点托盘酒杯。点边缘的手、袖子或空中的小杯即可回来。 |
-| 出去逛逛 | 右键打开「离桌巡游」，选窗口上沿或屏幕下沿。点她、点空桌的杯子或选「叫她回来」都能召回。 |
+| 出去逛逛 | 右键打开「离桌巡游」，选「沿窗口边缘走」或「去屏幕下沿」。点她、点空桌的杯子或选「叫她回来」都能召回。 |
 | 调整大小 | 右键进入「整体大小」，在 75% 到 150% 之间按 5% 调节。酒桌位置固定，不支持拖动。 |
 
 **找不到她了？** 展开任务栏的隐藏图标，左键点小酒杯。开启「整只穿透」后也能这样恢复交互。再运行一次程序会唤回已有实例。全屏应用在前台时，酒桌会自动避让。
+
+### 她记得上次那一杯
+
+> 「酒呀，我一个人也能喝。可是，干杯的话……Darling，你得在哦。」
+
+碰杯选「没理由」，听听她怎么接话。记得打开「记住杯垫」，打烊后再开门，她还有下半句要说。没盖章就打烊也有专属的「来坐过」。
+
+摸头和陪坐结束后点星星，她会随微醺程度换个说法。双戳有单独的回应。偶尔，摸头时她还会说起当女神的往事。手动叫她去散步、藏起来或回来，她也会搭话。专注计时和自动巡游期间，她不会主动打扰你。
+
+桌宠的日常故事和对白是同人创作。每次启动后，大多数日常对白先说该组的首句，随后随机轮换，同组说完一轮再重排。台词进度不写入存档。
+
+### 看看酒桌上留下了什么
+
+沙漏旁摆着这次营业最近点的那一瓶。猜杯时她会先把瓶子收起来，收杯、取消或超时后再放回去。碰杯盖章后，玫瑰罩旁会多一张杯垫，再碰一次就换上新章。
+
+陪坐时，沙漏里的沙子按 25 分钟的进度落下。暂停时沙面停住，时间到了就等你点星星。选波本可以先看看打烊的样子，选「再坐会儿」会放回上一瓶。确认打烊后，烛火渐暗，酒桌收进托盘。开启「减弱动态」会保留沙面进度，省略落沙动画和熄灯过渡。
 
 ### 今晚的酒单
 
@@ -63,7 +91,8 @@
 ### 藏起来，或去散步
 
 - 「隐藏位置」可选四条屏幕边缘。挥手 `Standby_C05` 和抛杯 `Standby_C06` 专用于隐藏状态，每 2 分钟交替。隐藏期间陪坐继续计时。
-- 连续待机 3 分钟后，每分钟有 20% 的机会自动巡游。可调至 10% 或关闭。窗口上方空间不足时会改走屏幕下沿，约 30 秒后回桌，冷却 10 分钟。
+- 选「沿窗口边缘走」时，她会跟随主屏上最靠前的普通窗口，从上、右、下、左四边中选一条往返。平时在外侧走，贴屏或外侧放不下时翻到同一条边的内侧，身影底边始终贴着窗框。窗口切换时跟随新的最前窗口，找不到可走的窗口边缘时暂走屏幕下沿。
+- 连续待机 3 分钟后，每分钟有 20% 的机会自动巡游。可调至 10% 或关闭。巡游约 30 秒后回桌，冷却 10 分钟。
 - 「减弱动态」会让角色保持静帧并关闭自动巡游。「打烊」会收进托盘，左键点托盘酒杯即可重新开门。
 
 ## 本地数据与隐私
@@ -113,19 +142,21 @@ $py = ".\.venv\Scripts\python.exe"
 | 位置 | 职责 |
 | --- | --- |
 | [main.py](src/main.py)、[session.py](src/session.py)、[tray.py](src/tray.py) | 启动、单实例、窗口切换与托盘 |
-| [scene.py](src/scene.py)、[layout.py](src/layout.py)、[cards.py](src/cards.py)、[assets.py](src/assets.py) | 绘制、点击区域、缩放与 GIF 解码 |
-| [behavior.py](src/behavior.py)、[drinks.py](src/drinks.py)、[buzz.py](src/buzz.py)、[round.py](src/round.py) | 待机、点单、微醺与猜杯 |
+| [scene.py](src/scene.py)、[table.py](src/table.py)、[layout.py](src/layout.py)、[cards.py](src/cards.py)、[assets.py](src/assets.py) | 酒桌和界面绘制、点击区域、缩放与 GIF 解码 |
+| [dialogue.py](src/dialogue.py)、[behavior.py](src/behavior.py)、[drinks.py](src/drinks.py)、[buzz.py](src/buzz.py)、[round.py](src/round.py) | 角色对白、待机、点单、微醺与猜杯 |
 | [roam.py](src/roam.py)、[windows.py](src/windows.py) | 巡游路径、窗口跟随和回退 |
 | [tests/](tests/)、[tools/](tools/) | 自动化测试、预览、原生窗口验证与打包 |
 
 在未锁屏、无遮挡的 Windows 桌面运行 `tools/check_desktop.py` 和 `tools/check_host.py` 可检查原生窗口与鼠标命中。前者支持 `--surfaces-only`、`--motion-only`、`--edge-only` 和 `--drinks-only`。安装构建依赖后，`tools/preview.py` 和 `tools/preview_motion.py` 可在本地生成预览，输出目录不会提交到 Git。
+
+运行 `python tools/preview_motion.py --window-only` 可在模拟窗口上预览四条边的内外侧巡游。运行 `python tools/preview_motion.py --table-only` 可生成动态酒桌预览。仅预览中的陪坐缩短到 6 秒，正式计时保持 25 分钟。
 
 先退出正在运行的目录版。安装 [NSIS 3](https://nsis.sourceforge.io/Download) 并将 `makensis.exe` 所在目录加入 PATH，或给安装包脚本传入 `-MakeNSIS` 路径。
 
 ```powershell
 & $py -m pip install -r requirements-build.txt
 pwsh -NoProfile -File .\tools\build.ps1 -Python $py
-pwsh -NoProfile -File .\tools\installer.ps1 -Version 0.1.0
+pwsh -NoProfile -File .\tools\installer.ps1 -Version 0.2.0
 ```
 
 [PyInstaller 配置](tools/shot.spec) 只收集运行所需的动画和图片，封装成 Qt 资源包。目录版位于 `dist\留一杯\`，可用 `留一杯.exe --check` 检查动画解码和托盘启动。面向用户的安装程序输出到 `dist\Femme-Soule-Desktop-Setup-x64.exe`。发布时只将安装程序附到 GitHub Release，`assets/`、`reference/`、`output/`、`build/` 和 `dist/` 均留在本地。

@@ -1,8 +1,11 @@
 from random import Random
 import unittest
+from unittest.mock import patch
 
 from src.animations import IDLE_POSES, LOSSES
 from src.behavior import Behavior, GREETINGS, RESPONSES, STAMPS, VISIT
+from src.dialogue import CONFIDENCES, DOUBLE_PAT, FEMME_WINS, OFFERS, PATS, PLAYER_WINS, REPLIES, RETURNS
+from src.drinks import MENU
 
 
 class BehaviorTests(unittest.TestCase):
@@ -22,6 +25,93 @@ class BehaviorTests(unittest.TestCase):
         self.assertEqual(self.b.clip, "Standby_A04")
         self.assertTrue(self.b.loop)
         self.assertFalse(self.b.can_roam)
+
+    def test_table_keeps_each_special_order_until_a_new_pour(self):
+        self.assertIsNone(self.b.table_bottle)
+        now = 0
+        for page in ("luck", "special"):
+            for item in MENU[page]:
+                with self.subTest(drink=item.key):
+                    self.order("page:" + page, now)
+                    self.assertTrue(self.b.action(item.key, now))
+                    self.assertEqual(self.b.table_bottle, item.bottle)
+                    if item.key == "coin":
+                        self.assertTrue(self.b.action("again", now + 3))
+                        self.assertEqual(self.b.table_bottle, item.bottle)
+                    now += 30
+                    self.b.tick(now)
+                    self.assertEqual(self.b.mode, "idle")
+                    self.assertEqual(self.b.table_bottle, item.bottle)
+                    self.b.interrupt(now)
+                    self.assertEqual(self.b.table_bottle, item.bottle)
+
+    def test_close_previews_bourbon_without_losing_the_bottle_or_stamp(self):
+        self.assertIsNone(self.b.table_stamp)
+        self.order("rose")
+        self.assertEqual(self.b.table_bottle, 17)
+        self.assertIsNone(self.b.table_stamp)
+        self.assertTrue(self.b.action("搞定了", 2))
+        self.order("tea", 3)
+        self.assertEqual(self.b.table_bottle, 19)
+        self.assertTrue(self.b.action("cancel", 4))
+        self.assertEqual(self.b.table_bottle, 17)
+        self.order("tea", 5)
+        self.b.interrupt(6)
+        self.assertEqual(self.b.table_bottle, 17)
+        self.assertEqual(self.b.table_stamp, "搞定了")
+        self.order("tea", 7)
+        self.assertTrue(self.b.action("confirm", 8))
+        self.assertEqual(self.b.table_bottle, 19)
+        self.assertEqual(self.b.table_stamp, "搞定了")
+        self.b.open(self.b.stamp, 9)
+        self.assertEqual(self.b.message, GREETINGS["搞定了"])
+        self.assertIsNone(self.b.table_bottle)
+        self.assertIsNone(self.b.table_stamp)
+
+    def test_game_only_borrows_the_bottles_space(self):
+        self.order("rose")
+        self.b.action("撑过了", 2)
+        for t, finish in ((3, "cancel"), (30, "timeout"), (60, "interrupt"), (90, "finish")):
+            with self.subTest(finish=finish):
+                self.assertTrue(self.b.action("cup", t))
+                self.assertIsNone(self.b.table_bottle)
+                self.assertEqual(self.b.table_stamp, "撑过了")
+                if finish == "cancel":
+                    self.assertTrue(self.b.action("cancel", t + 1))
+                else:
+                    if finish != "timeout":
+                        self.assertTrue(self.b.action("pick0", t + 2))
+                        self.b.tick(t + 2 + self.b.game.performance.phases[0][1])
+                        self.assertIsNone(self.b.table_bottle)
+                    if finish == "interrupt":
+                        self.b.interrupt(t + 8)
+                    else:
+                        self.b.tick(t + 20)
+                self.assertEqual(self.b.table_bottle, 17)
+                self.assertEqual(self.b.table_stamp, "撑过了")
+
+    def test_sand_uses_the_live_timer_during_drinks_and_pauses(self):
+        self.assertIsNone(self.b.sand_progress(0))
+        self.order("soda", 10)
+        self.assertEqual(self.b.sand_progress(10), 0.0)
+        self.assertEqual(self.b.table_bottle, 21)
+        self.order("page:luck", 380)
+        self.assertTrue(self.b.action("dice", 380))
+        self.assertEqual(self.b.sand_progress(385), .25)
+        self.b.tick(760)
+        self.assertTrue(self.b.action("pause", 760))
+        self.b.interrupt(1000)
+        self.order("soda", 1100)
+        self.assertEqual(self.b.table_bottle, 22)
+        self.assertEqual(self.b.sand_progress(1100), .5)
+        self.assertTrue(self.b.action("resume", 1150))
+        self.assertEqual(self.b.sand_progress(1525), .75)
+        self.b.tick(1900)
+        self.assertEqual(self.b.sand_progress(1900), 1.0)
+        self.assertTrue(self.b.action("star", 1920))
+        self.assertIsNone(self.b.sand_progress(1920))
+        self.assertTrue(self.b.action("rose", 1920))
+        self.assertEqual(self.b.table_bottle, 17)
 
     def test_two_minute_idle_single_pat_and_double_pat(self):
         self.b.tick(119.999)
@@ -54,6 +144,112 @@ class BehaviorTests(unittest.TestCase):
         self.assertFalse(self.b.loop)
         self.assertFalse(self.b.action("soda", 8))
         self.assertTrue(self.b.can_roam)
+
+    def test_pat_waits_for_double_tap_then_expires_without_blocking_input(self):
+        self.b.action("head", 0)
+        self.b.tick(.5)
+        self.assertEqual(self.b.message, "")
+        self.assertTrue(self.b.action("head", .5))
+        self.assertEqual(self.b.message, DOUBLE_PAT[0])
+        self.assertTrue(self.b.can_roam)
+        self.b.tick(2.5)
+        self.assertEqual(self.b.message, "")
+        self.b.action("head", 3)
+        self.b.tick(3.51)
+        self.assertEqual(self.b.message, "呐，Darling。喜欢摸这里呀？")
+        self.b.tick(5)
+        self.assertEqual(self.b.message, PATS[0][0])
+        self.assertTrue(self.b.action("bell", 5))
+        self.assertEqual(self.b.message, "")
+
+    def test_voice_follows_buzz_and_toast_is_fixed_for_both_entry_points(self):
+        for value, level in [(0, 0), (4, 0), (5, 1), (9, 1), (10, 2), (20, 2)]:
+            with self.subTest(value=value):
+                self.b = Behavior(0)
+                self.b.buzz.add(value, 0)
+                self.b.action("head", 0)
+                self.b.tick(.6)
+                self.assertEqual(self.b.message, PATS[level][0])
+                self.order("rose", 2)
+                self.assertEqual(self.b.message, "敬爱情与命运！")
+                self.order("soda", 20)
+                self.b.tick(1520)
+                self.assertEqual(self.b.message, "")
+                self.b.reset_buzz(1520)
+                self.b.buzz.add(value, 1520)
+                self.b.action("star", 1520)
+                self.assertEqual(self.b.message, OFFERS[level][0])
+                self.b.tick(1641)
+                self.assertEqual(self.b.message, OFFERS[level][0])
+                self.b.action("rose", 1641)
+                self.assertEqual(self.b.message, "敬爱情与命运！")
+
+    def test_confidences_require_deliberate_pat_and_respect_cooldown_and_focus(self):
+        with patch.object(self.b._voice.rng, "randrange", return_value=0) as chance:
+            self.b.tick(310)
+            self.assertEqual(self.b.message, "")
+            self.b.action("head", 310)
+            self.b.tick(311)
+            line = self.b.message
+            self.assertIn(line, CONFIDENCES)
+            self.b.tick(313)
+            self.assertEqual(self.b.message, line)
+            self.b.tick(314)
+            self.assertEqual(self.b.message, "")
+            self.b.action("head", 320)
+            self.b.tick(321)
+            self.assertIn(self.b.message, PATS[0])
+            self.order("soda", 325)
+            self.b.action("head", 620)
+            self.b.tick(621)
+            self.assertEqual(self.b.message, "")
+            self.b.action("head", 625)
+            self.b.action("head", 625.1)
+            self.assertEqual((self.b.mode, self.b.message), ("sit", ""))
+            chance.assert_called_once_with(20)
+
+    def test_voice_rotation_is_independent_of_drinks_and_cups(self):
+        other = Behavior(0, Random(26))
+        for pool in (*REPLIES.values(), *RETURNS.values(), DOUBLE_PAT):
+            drawn = [self.b.say(pool) for _ in range(2 * len(pool))]
+            self.assertEqual(drawn[0], pool[0])
+            self.assertEqual(set(drawn[:len(pool)]), set(pool))
+            self.assertEqual(set(drawn[len(pool):]), set(pool))
+            self.assertTrue(all(a != b for a, b in zip(drawn, drawn[1:])))
+        for b in (self.b, other):
+            for key in ("bell", "page:luck", "fortune"):
+                b.action(key, 0)
+            b.tick(5)
+        self.assertEqual(self.b.message, other.message)
+        for b in (self.b, other):
+            b.action("cancel", 6)
+            b.action("cup", 7)
+            b.action("pick2", 9)
+        self.assertEqual(self.b.game.cups(9), other.game.cups(9))
+        self.assertEqual(self.b.game.performance, other.game.performance)
+
+    def test_game_line_and_reaction_stay_paired_across_repaint_and_skipped_frames(self):
+        outcomes = set()
+        for t in range(0, 160, 10):
+            self.b.action("cup", t)
+            self.b.tick(t + 1.25)
+            self.assertTrue(self.b.message)
+            self.b.action("pick0", t + 2)
+            game = self.b.game
+            pair = PLAYER_WINS if game.won else FEMME_WINS
+            lead = self.b.message
+            self.assertIn(lead, pair)
+            if game.won not in outcomes:
+                self.assertEqual(lead, next(iter(pair)))
+            outcomes.add(game.won)
+            self.b.tick(t + 2.5)
+            self.assertEqual(self.b.message, lead)
+            result_at = t + 2 + game.performance.phases[1][1]
+            self.b.tick(result_at + .05)
+            self.assertEqual(self.b.message, pair[lead])
+            self.assertTrue(self.b.action("collect", result_at + .1))
+            self.assertEqual(self.b.message, "")
+        self.assertEqual(outcomes, {True, False})
         self.order("cancel", 10)
         self.assertTrue(self.b.can_roam)
 
@@ -185,6 +381,7 @@ class BehaviorTests(unittest.TestCase):
         self.assertEqual(self.b.stamp, "撑过了")
         self.b.tick(17)
         self.assertEqual(self.b.stamp, "没理由")
+        self.assertEqual(self.b.table_stamp, "没理由")
         self.assertEqual(self.b.message, RESPONSES["没理由"])
         self.b.tick(50)
         self.assertTrue(self.b.can_roam)

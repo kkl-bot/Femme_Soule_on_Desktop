@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QPointF, QRectF
 
 from src import windows
+from src.layout import Layout, oriented_smoke
 from src.roam import Path, RoamClock, Roamer, routes, safe_path
 from src.windows import Window
 
@@ -67,18 +68,82 @@ class GeometryTests(unittest.TestCase):
         hidden = Window(3, QRectF(70, 420, 270, 110))
         large = Window(4, QRectF(80, 445, 950, 315))
         behind = Window(5, QRectF(0, 0, 1200, 760))
-        result = routes(self.work, self.table, 1, [little, other, hidden, large, behind])
-        self.assertEqual(result, {
-            4: Path(492, 958, 445, 4),
-            None: Path(72, 728, 760, None),
-        })
-        self.assertNotIn(4, routes(self.work, self.table, 1, [behind, large]))
-        # A higher frame with the same top row also occludes a host.
-        self.assertNotIn(3, routes(self.work, self.table, 1, [other, hidden]))
+        edges, bottom = routes(self.work, self.table, 1, [little, other, hidden, large, behind])
+        # The tool obscures the front window's upper edge. Only its lower
+        # edge remains wide enough. A larger background window never wins.
+        self.assertEqual([(p.host, p.side) for p in edges], [(2, "bottom")])
+        self.assertEqual(bottom, Path(72, 728, 760, None))
+        above = [little.rect, other.rect, hidden.rect]
+        self.assertEqual(safe_path(self.work, self.table, 1, above, large), Path(492, 958, 445, 4))
+        self.assertIsNone(safe_path(self.work, self.table, 1, [other.rect], hidden))
+        # Do not fall through to a background window even if no edge fits.
+        tiny = Window(6, QRectF(150, 200, 150, 150))
+        self.assertEqual(routes(self.work, self.table, 1, [tiny, behind])[0], [])
+
+    def test_outside_and_maximized_inside_at_every_scale(self):
+        work = QRectF(-1600, -210, 1500, 1000)
+        centered = QRectF(-1200, 40, 620, 480)
+        table = QRectF(-580, 664, 352, 80)
+        for inside, rect in [(False, centered), (True, work)]:
+            for percent in range(75, 151, 5):
+                scale = percent / 100
+                paths, _ = routes(work, table, scale, [Window(42, rect)])
+                self.assertEqual({p.side for p in paths}, {"top", "right", "bottom", "left"})
+                for p in paths:
+                    with self.subTest(inside=inside, side=p.side, scale=scale):
+                        self.assertEqual(p.inside, inside)
+                        for t in (0, .25, 1):
+                            point = p.point(t)
+                            bounds = Layout(point, scale, QRectF()).global_rect(oriented_smoke(p.angle))
+                            # Both the motion axis and the foot of the rotated
+                            # effect must touch the original, unclipped frame.
+                            opposite = dict(top="bottom", right="left", bottom="top", left="right")
+                            axis = point.y() if p.side in ("top", "bottom") else point.x()
+                            edge = getattr(rect, p.side)()
+                            self.assertAlmostEqual(axis, edge)
+                            self.assertAlmostEqual(getattr(bounds, p.side if inside else opposite[p.side])(), edge)
+                            inner = bounds.adjusted(1e-6, 1e-6, -1e-6, -1e-6)
+                            self.assertTrue(work.contains(inner))
+                            self.assertFalse(table.intersects(inner))
+                            self.assertEqual(rect.intersects(inner), inside)
+
+    def test_switch_only_when_outside_no_longer_fits_and_skip_clipped_edge(self):
+        for x, inside in [(144, False), (143.5, True), (0, True)]:
+            host = Window(7, QRectF(x, 200, 360, 300))
+            p = safe_path(self.work, self.table, 1, [], host, "left")
+            self.assertEqual(p.inside, inside)
+            self.assertEqual(p.point(.5), QPointF(x, 350))
+        clipped = Window(7, QRectF(-20, 200, 360, 300))
+        paths, _ = routes(self.work, self.table, 1, [clipped])
+        self.assertEqual({p.side for p in paths}, {"top", "right", "bottom"})
 
     def test_topmost_blocker_can_remove_screen_route(self):
         blocker = Window(30, QRectF(0, 560, 755, 200), False, True)
-        self.assertEqual(routes(self.work, self.table, 1, [blocker]), {})
+        self.assertEqual(routes(self.work, self.table, 1, [blocker]), ([], None))
+
+    @unittest.skipUnless(windows._WIN32, "Requires Win32 enumeration callbacks")
+    def test_enumeration_keeps_topmost_blockers_but_stops_before_background_apps(self):
+        display = windows._Display(10, self.work, self.work, 1)
+
+        def enumerate_frames(visit, data):
+            for hwnd in (1, 2, 3, 4):
+                if not visit(hwnd, data):
+                    break
+
+        def style(hwnd, key):
+            if key == windows._GWL_STYLE:
+                return windows._WS_CAPTION
+            return {1: windows._WS_EX_TOPMOST,
+                    2: windows._WS_EX_TOPMOST | windows._WS_EX_TOOLWINDOW}.get(hwnd, 0)
+
+        with (patch.object(windows, "_display", return_value=display),
+              patch.object(windows, "_windows", enumerate_frames),
+              patch.object(windows, "_bounds", return_value=self.work),
+              patch.object(windows, "_style", style),
+              patch.object(windows, "_monitor_for", return_value=10)):
+            visible = windows.visible_windows(None)
+            self.assertEqual([(w.hwnd, w.candidate) for w in visible], [(1, True), (2, False), (3, True)])
+            self.assertEqual(len(windows.visible_windows(None, include_background=True)), 4)
 
     def test_negative_monitor_origin_and_mixed_dpi(self):
         display = windows._Display(1, QRectF(-2880, -480, 2880, 1800),
@@ -109,7 +174,10 @@ class MotionTests(unittest.TestCase):
         self.frames.return_value = [Window(7, QRectF(100, 200, 384, 200))]
 
     def test_follow_translate_resize_close_and_no_safe_fallback(self):
-        r = self.roamer
+        rng = Mock()
+        rng.choice.side_effect = lambda paths: paths[0]
+        rng.random.return_value = .35
+        r = Roamer(rng)
         self.assertTrue(r.start(self.screen, self.table, 1, "window"))
         self.assertEqual(r.host, 7)
         progress = (r.point.x() - 172) / 240
@@ -123,6 +191,55 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(r.point.y(), 800)
         self.screen.availableGeometry.return_value = QRectF(0, 0, 260, 235)
         self.assertFalse(r.refresh(self.screen, self.table, 1.5))
+
+    def test_change_front_window_and_reacquire_after_screen_fallback(self):
+        r = self.roamer
+        a, b = Window(7, QRectF(210, 215, 380, 320)), Window(9, QRectF(330, 230, 410, 330))
+        self.frames.return_value = [a, b]
+        self.assertTrue(r.start(self.screen, self.table, 1, "window"))
+        self.assertEqual(r.host, 7)
+        for frames, expected in [([b, a], 9), ([a], 7), ([], None), ([b], 9)]:
+            self.frames.return_value = frames
+            self.assertTrue(r.refresh(self.screen, self.table, 1))
+            self.assertEqual(r.host, expected)
+        self.assertTrue(r.start(self.screen, self.table, 1, "screen"))
+        self.frames.return_value = [a, b]
+        self.assertTrue(r.refresh(self.screen, self.table, 1))
+        self.assertIsNone(r.host)
+        self.assertEqual(r.point.y(), 800)
+
+    def test_keep_progress_and_direction_when_snapping_each_side(self):
+        rect = QRectF(260, 240, 360, 320)
+        far = QPointF(-1000, -1000)
+        for i, normal in enumerate([QPointF(0, -1), QPointF(1, 0),
+                                    QPointF(0, 1), QPointF(-1, 0)]):
+            with self.subTest(side=i):
+                shift = normal * [240, 580, 240, 260][i]
+                tangent = QPointF(-normal.y(), normal.x())
+                rng = Mock()
+                rng.choice.side_effect = lambda paths: paths[i]
+                rng.random.return_value = .125
+                r = Roamer(rng)
+                self.frames.return_value = [Window(7, rect)]
+                self.assertTrue(r.start(self.screen, self.table, 1, "window"))
+                before = r.point
+                self.assertEqual(r.pose(0).angle, i * 90)
+                self.assertTrue(r.pose(0).facing_right)
+                self.assertEqual(r.step(.25, before + normal * 88), before)
+                self.assertEqual(r.step(.25, far), before + tangent * 12)
+                self.frames.return_value = [Window(7, rect.translated(shift))]
+                self.assertTrue(r.refresh(self.screen, self.table, 1))
+                after = before + tangent * 12 + shift
+                self.assertEqual(r.point, after)
+                self.assertEqual(r.pose(1).angle, (i * 90 + 180) % 360)
+                self.assertFalse(r.pose(1).facing_right)
+                self.assertEqual(r.step(.25, after - normal * 88), after)
+                self.assertEqual(r.step(.25, far), after + tangent * 12)
+                self.frames.return_value = [Window(7, rect)]
+                self.assertTrue(r.refresh(self.screen, self.table, 1))
+                self.assertEqual(r.pose(2).angle, i * 90)
+                self.assertEqual(r.point, before + tangent * 24)
+                rng.choice.assert_called_once()
 
     def test_wait_near_cursor_then_reflect_at_endpoints(self):
         rng = Mock()

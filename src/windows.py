@@ -140,8 +140,8 @@ def is_fullscreen(screen: QScreen) -> bool:
     return rect is not None and rect.contains(display.physical)
 
 
-def visible_windows(screen: QScreen) -> list[Window]:
-    """Return top-to-bottom visible frames. Non-hosts can still obscure a path."""
+def visible_windows(screen: QScreen, *, include_background=False) -> list[Window]:
+    """Return visible frames in Z order, stopping once all route inputs are known."""
     display = _display(screen)
     if not display:
         return []
@@ -162,8 +162,11 @@ def visible_windows(screen: QScreen) -> list[Window]:
             and bool(style & (_WS_CAPTION | _WS_THICKFRAME) or ex & _WS_EX_APPWINDOW)
             and _monitor_for(hwnd, 0) == display.handle
         )
-        result.append(Window(hwnd, display.to_logical(rect), ordinary, bool(ex & _WS_EX_TOPMOST)))
-        return True
+        topmost = bool(ex & _WS_EX_TOPMOST)
+        result.append(Window(hwnd, display.to_logical(rect), ordinary, topmost))
+        # Behind an ordinary non-topmost host, no other frame can affect
+        # either the selected window or the screen route.
+        return include_background or topmost or not ordinary
 
     _windows(visit, 0)
     return result

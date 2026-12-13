@@ -4,9 +4,9 @@ from functools import lru_cache
 from math import ceil
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 
-from .behavior import RESPONSES, STAMPS, VISIT
+from .dialogue import STAMPS
 from .drinks import DRINKS, MENU, PAGES
 
 INK = "#2b1c35"
@@ -133,6 +133,25 @@ class Cards:
         for dx, dy in dots:
             self.p.drawEllipse(QPointF(x+8*dx, y+8*dy), 2.5, 2.5)
 
+    def serving_line(self, line):
+        # Some Windows emoji fonts predate U+1FA77. Draw it in the bar's
+        # palette at the same scale as the text, without depending on a font.
+        rect = QRectF(-99, -236, 178, 29)
+        before, heart, after = line.partition("🩷")
+        self.text(rect, before, 13, CREAM, False, LEFT)
+        if not heart:
+            return
+        left = rect.left() + self.p.fontMetrics().horizontalAdvance(before)
+        self.p.save()
+        self.p.translate(left, rect.center().y() - 6)
+        path = QPainterPath(QPointF(6.5, 12))
+        path.cubicTo(-6, 4, 3, -4, 6.5, 2.5)
+        path.cubicTo(10, -4, 19, 4, 6.5, 12)
+        self.p.fillPath(path, QColor(PINK))
+        self.p.restore()
+        rect.setLeft(left + 13)
+        self.text(rect, after, 13, CREAM, False, LEFT)
+
     def serving(self, drink, assets, indicator, buzz):
         self.panel(QRectF(-158, -269, 316, 74))
         item = DRINKS[drink.key]
@@ -152,7 +171,7 @@ class Cards:
             line = "看这里，笑一个！"
         else:
             self.p.drawImage(QRectF(-146, -252, 40, 40), assets.bottle(item.bottle))
-        self.text(QRectF(-99, -236, 178, 29), line, 13, CREAM, False, LEFT)
+        self.serving_line(line)
         self.button(QRectF(84, -259, 61, 24), "cancel", "收杯")
         action = QRectF(84, -231, 61, 26)
         if step.cue in ("ready", "flying"):
@@ -171,17 +190,19 @@ class Cards:
             self.spark(108, -162, 10)
             self.spark(-116, -149, 7)
 
-    def line(self, title, width=272, tint=CREAM):
+    def line(self, title, width=272, tint=CREAM, *, center=None):
         rect = QRectF(-width/2, -234, width, 39)
+        if center is not None:
+            rect.moveCenter(center)
         self.panel(rect)
-        self.spark(rect.left()+17, -214.5, 5)
-        self.spark(rect.right()-17, -214.5, 5)
+        self.spark(rect.left()+17, rect.center().y(), 5)
+        self.spark(rect.right()-17, rect.center().y(), 5)
         self.text(rect, title, 13, tint, True)
 
     def game(self, game, now, message):
         phase = game.phase
         if phase == "cheers" and game.show_glasses(now):
-            self.line("你赢了，碰一杯！" if game.won else "这杯我赢啦！", 176, GOLD)
+            self.line(message, 176, GOLD)
             return
         if phase in ("cheers", "drink", "result"):
             self.panel(QRectF(-150, -241, 300, 46))
@@ -206,7 +227,7 @@ class Cards:
             return
         self.panel(QRectF(-134, -241, 268, 46))
         self.spark(-116, -218)
-        title = {"show": "记住点数，小的赢", "shuffle": "眼睛跟紧哦…",
+        title = {"show": "记住点数，小的赢", "shuffle": message,
                  "choose": f"选一杯   {ceil(game.remaining(now)):02d} 秒"}[phase]
         self.text(QRectF(-102, -237, 145, 38), title, 14, CREAM, True, LEFT)
         self.button(QRectF(42, -231, 81, 26), "cancel", "取消这局")
@@ -229,8 +250,13 @@ class Cards:
         self.button(QRectF(70, -231, 48, 26), "end", "结束")
 
     def question(self, title, positive, negative, key="confirm"):
-        self.panel(QRectF(-119, -276, 238, 81))
-        self.text(QRectF(-106, -270, 212, 33), title, 15, CREAM, True)
+        if key == "rose":
+            self.panel(QRectF(-139, -302, 278, 107))
+            self.text(QRectF(-125, -295, 250, 24), "陪坐结束 · 碰一杯？", 12, GOLD, True)
+            self.text(QRectF(-125, -273, 250, 33), title, 15, CREAM, True)
+        else:
+            self.panel(QRectF(-119, -276, 238, 81))
+            self.text(QRectF(-106, -270, 212, 33), title, 15, CREAM, True)
         self.button(QRectF(-105, -235, 101, 28), "cancel", negative)
         self.button(QRectF(4, -235, 101, 28), key, positive, True)
 
@@ -240,21 +266,19 @@ class Cards:
         for i, stamp in enumerate(STAMPS):
             self.button(QRectF(-114 + i*78, -236, 72, 29), stamp, stamp)
 
-    def closing(self, stamp, remember):
+    def closing(self, b, remember):
         self.panel(QRectF(-128, -322, 256, 127))
         self.p.save()
         self.p.translate(-80, -278)
         self.p.rotate(-9)
         self.box(QRectF(-31, -31, 62, 62), "#ffebcc", GOLD, 31)
         self.box(QRectF(-27, -27, 54, 54), "#ffebcc", WINE, 27)
-        self.text(QRectF(-25, -15, 50, 30), stamp, 14, WINE, True)
+        self.text(QRectF(-25, -15, 50, 30), b.stamp, 14, WINE, True)
         self.spark(0, -16, 4, WINE)
         self.spark(0, 16, 4, WINE)
         self.p.restore()
-        self.text(QRectF(-34, -304, 147, 26), "今天就到这里？", 15, CREAM, True, LEFT)
-        hint = RESPONSES[VISIT] if stamp == VISIT else "下次还给你留着。"
-        if not remember:
-            hint = "这次不保存杯垫。"
+        self.text(QRectF(-34, -304, 147, 26), b.message, 15, CREAM, True, LEFT)
+        hint = b.closing_hint if remember else "这次不保存杯垫。"
         self.text(QRectF(-34, -275, 147, 22), hint, 13, MUTED, False, LEFT)
         self.button(QRectF(-113, -237, 109, 29), "cancel", "再坐会儿")
         self.button(QRectF(4, -237, 109, 29), "confirm", "确认打烊", True)
@@ -271,11 +295,11 @@ class Cards:
         elif b.mode == "confirm_game":
             self.question("先结束陪坐？", "结束并开局", "继续陪坐")
         elif b.mode == "offer":
-            self.question("陪坐结束，碰一杯？", "好呀", "再坐会儿", "rose")
+            self.question(b.message, "好呀", "再坐会儿", "rose")
         elif b.mode == "stamp":
             self.stamps()
         elif b.mode == "close":
-            self.closing(b.stamp, remember)
+            self.closing(b, remember)
         elif b.message:
             self.line(b.message, 296)
         elif hint:

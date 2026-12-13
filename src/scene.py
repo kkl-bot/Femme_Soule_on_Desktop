@@ -11,7 +11,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from .animations import CLIP_MS, EDGE_POSES, Idle, is_loop_pose
 from .cards import Cards, CREAM, GOLD, INK, PINK
-from .layout import ACTOR, PEEK, SMOKE, TABLE, Layout, glass, opaque
+from .layout import ACTOR, PEEK, SMOKE, TABLE, Layout, glass, opaque, oriented_smoke
+from .table import Tabletop
 
 FLAGS = (Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
          | Qt.NoDropShadowWindowHint)
@@ -35,6 +36,7 @@ class Floating(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.space = Layout(QPointF(), 1, QRectF())
         self.hover = ""
+        self.caption = ""
         self.hovered_at = 0.0
         self.pressed = None
         self.last_paint = None
@@ -187,7 +189,15 @@ class EdgeHand(Floating):
                 xs = [x for x in range(frame.width()) if frame.pixel(x, row) >> 24]
                 center = (xs[0] + xs[-1] + 1) / 2 if xs else frame.width() / 2
                 self.canvas = QRectF(-192 * center / frame.width(), -108, 192, 108)
-        self.display(Layout(anchor, scale, QRectF()), self.bounds, (side, self.actor.cacheKey()))
+        bounds = self.bounds
+        if self.caption:
+            # Move the caption inside the work area but keep the text upright.
+            horizontal = side in ("left", "right")
+            depth = (bounds.width() + 112) if horizontal else (bounds.height() + 28)
+            self.caption_center = self.rotation.map(QPointF(0, -depth))
+            label = QRectF(-106, -22, 212, 46).translated(self.caption_center)
+            bounds = bounds.united(label)
+        self.display(Layout(anchor, scale, QRectF()), bounds, (side, self.actor.cacheKey(), self.caption))
 
     def hit(self, pt):
         if self.actor is not None and opaque(self.actor, self.canvas, self.unrotate.map(pt)):
@@ -195,6 +205,8 @@ class EdgeHand(Floating):
         return ""
 
     def draw(self, p):
+        if self.caption:
+            Cards(p, "", {}).line(self.caption, 208, center=self.caption_center)
         p.setWorldTransform(self.rotation, True)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.drawImage(self.canvas, self.actor)
@@ -207,6 +219,7 @@ class Desk(Floating):
         super().__init__(assets, clock)
         self.b = behavior
         self.settings = settings
+        self.tabletop = Tabletop(assets)
         self.buttons = {}
         self.actor = None
         self.actor_rect = ACTOR
@@ -230,6 +243,7 @@ class Desk(Floating):
     def present(self, space, now, phase="home", elapsed=0.0):
         self.phase, self.now = phase, now
         b = self.b
+        table_state = self.tabletop.update(b, now, self.settings.reduced, elapsed if phase == "closing" else None)
         self.indicator = b.drink.indicator(now, self.settings.reduced) if b.drink else None
         self.opacity = 1.0
         previous, previous_rect = self.actor, self.actor_rect
@@ -243,7 +257,7 @@ class Desk(Floating):
             # Keep even the small C poses under the pointer for the second tap.
             self.actor = previous
             self.actor_rect = previous_rect
-        elif phase in ("home", "leaving"):
+        elif phase in ("home", "leaving", "closing"):
             dt = now - b.clip_started
             clip = b.clip
             if clip == "Standby_C01":
@@ -281,17 +295,19 @@ class Desk(Floating):
         if b.mode in ("close", "confirm_game", "offer", "stamp"):
             bounds = QRectF(-176, -326, 352, 326)
         signature = (b.mode, b.clip, self.actor.cacheKey() if self.actor else None, self.actor_rect, self.opacity,
-                     phase, self.hint, self.cups, b.message, b.timer, ceil(b.remaining(now)),
+                     phase, self.hint, self.caption, self.cups, b.message, b.timer, ceil(b.remaining(now)),
                      b.game.phase if b.game else None, ceil(b.game.remaining(now)) if b.game else None,
                      b.page, b.buzz.value, b.drink.step if b.drink else None,
-                     self.indicator, self.settings.remember)
+                     self.indicator, self.settings.remember, table_state)
         self.display(space, bounds, signature)
 
     def hit(self, pt):
+        if self.phase == "closing":
+            return ""
         for name, rect in reversed(self.buttons.items()):
             if rect.contains(pt):
                 return name
-        if opaque(self.assets.counter, TABLE, pt):
+        if self.tabletop.hit(pt):
             # The hourglass stays reachable even when only a head peeks above the bar.
             if (self.phase == "home" and self.b.mode in ("idle", "sit", "reply")
                     and QRectF(-118, -62, 32, 44).contains(pt)):
@@ -335,6 +351,8 @@ class Desk(Floating):
             p.setOpacity(1)
         self.buttons = {}
         ui = Cards(p, self.hover, self.buttons)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, False)
+        self.tabletop.draw_props(p)
         if self.cups:
             for cup in sorted(self.cups, key=lambda c: c.y):
                 p.drawImage(glass(cup.x, cup.y), self.assets.cup)
@@ -367,10 +385,12 @@ class Desk(Floating):
             p.drawImage(glass(), self.assets.cup)
             if self.hover in ("cup", "recall"):
                 ui.spark(20, -54, 6)
-        p.drawImage(TABLE, self.assets.counter)
+        p.drawImage(TABLE, self.tabletop.counter)
         if self.hover == "bell" and self.b.mode in ("idle", "sit", "reply"):
             ui.spark(-89, -60, 5)
-        if self.phase in ("home", "away"):
+        if self.caption:
+            ui.line(self.caption, 240)
+        elif self.phase in ("home", "away"):
             ui.overlay(self.b, self.now, self.space.order, self.assets, self.settings.remember,
                        self.hint, self.indicator)
 
@@ -400,17 +420,23 @@ class Walker(Floating):
         space = Layout(point, scale, QRectF())
         # The window may be stationary when the cursor is nearby. Include
         # subpixel animation and flips in the invalidation key as well.
-        self.display(space, SMOKE, (self.pose, self.actor.cacheKey() if self.actor else None,
-                                    self.puff.cacheKey() if self.puff else None))
+        signature = (self.pose, self.actor.cacheKey() if self.actor else None,
+                     self.puff.cacheKey() if self.puff else None)
+        self.display(space, oriented_smoke(self.pose.angle), signature)
 
     def hit(self, pt):
-        if self.puff is not None or self.actor is None or pt.y() >= 0:
+        if self.puff is not None or self.actor is None:
+            return ""
+        pt = QTransform().rotate(-self.pose.angle).map(pt)
+        if pt.y() >= 0:
             return ""
         x = -pt.x() if self.pose.facing_right else pt.x()
         local = QPointF(x, pt.y() - self.pose.dip)
         return "recall" if opaque(self.actor, PEEK, local) else ""
 
     def draw(self, p):
+        # Rotate around the cut line so the dip, clip and puff share one edge.
+        p.rotate(self.pose.angle)
         if self.actor is not None:
             p.save()
             p.setClipRect(SMOKE)

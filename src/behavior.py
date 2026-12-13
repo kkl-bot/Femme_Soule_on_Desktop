@@ -4,29 +4,21 @@ from random import Random
 
 from .animations import CLIP_MS, Idle, Rotation, is_loop_pose
 from .buzz import Buzz
+from .dialogue import (AFTER_TOAST, CLOSING, CONFIDENCES, DOUBLE_PAT, FEMME_WINS, OFFERS, PATS,
+                       PLAYER_WINS, REPLIES, RETURNS, SHUFFLE, STAMPS, TOAST, VISIT)
 from .drinks import DRINKS, MENU, Serving
 from .round import Round, seconds_left
 
 
-STAMPS = ("搞定了", "撑过了", "没理由")
-VISIT = "来坐过"
-RESPONSES = {
-    "搞定了": "漂亮。这杯算我的。",
-    "撑过了": "嗯。我把杯子放低一点，轻轻碰。",
-    "没理由": "好巧，我也正愁找不到借口。",
-    VISIT: "坐一会儿也算来过。",
-}
-GREETINGS = {
-    "搞定了": "上回那件难事，已经垫在杯底啦。",
-    "撑过了": "今天坐里面吧。那里安静。",
-    "没理由": "今天还点那杯“没理由”吗？",
-    VISIT: "老位置。给你擦过了。",
-}
+RESPONSES = {stamp: lines[0] for stamp, lines in REPLIES.items()}
+GREETINGS = {stamp: lines[0] for stamp, lines in RETURNS.items()}
 
 
 class Behavior:
     SIT_SECONDS = 25 * 60
     DOUBLE_TAP = .5
+    PAT_LINGER = 2.0
+    CONFIDENCE_COOLDOWN = 300
     # One-shot GIF durations include their last frame. Keep the accepted
     # gesture on screen for another half second before closing her eyes.
     DURATIONS = {
@@ -40,8 +32,11 @@ class Behavior:
         seed = self._rng.getrandbits(64)
         self.rotation = Rotation(Random(seed))
         self._bar = Rotation(Random(f"drinks-{seed}"))
+        self._voice = Rotation(Random(f"dialogue-{seed}"))
+        self._next_confidence = now + self.CONFIDENCE_COOLDOWN
         self.page = "regular"
         self.drink: Serving | None = None
+        self._last_bottle: int | None = None
         self.buzz = Buzz(now)
         self._idle = Idle(Rotation(Random(f"idle-{seed}")), now)
         self._toast = "Cheers_B"
@@ -52,6 +47,16 @@ class Behavior:
         self._ends_at = self._paused_seconds = 0.0
         self.stamp = VISIT
         self._enter("idle", now)
+
+    def say(self, lines: tuple[str, ...]) -> str:
+        """Draw on interaction, never on repaint or from a gameplay stream."""
+        return self._voice.draw(lines, lead_first=True)
+
+    def _pat_line(self, now):
+        if now >= self._next_confidence and self._voice.rng.randrange(20) == 0:
+            self._next_confidence = now + self.CONFIDENCE_COOLDOWN
+            return self._voice.draw(CONFIDENCES if self.stamp == VISIT else AFTER_TOAST)
+        return self.say(PATS[self.buzz.level])
 
     def _enter(self, mode: str, now: float, line: str = "") -> None:
         self.mode = mode
@@ -66,6 +71,12 @@ class Behavior:
             self._gesture = self.rotation.draw(("A", "B", "C"))
         elif mode == "cheers":
             self._toast = "Cheers_A" if self._toast == "Cheers_B" else "Cheers_B"
+            self._line = TOAST
+        elif mode == "close":
+            self._line = self.say(CLOSING)
+            self.closing_hint = self.say(REPLIES[VISIT]) if self.stamp == VISIT else "下次还给你留着。"
+        elif mode == "offer":
+            self._line = self.say(OFFERS[self.buzz.level])
         elif mode == "pet":
             self._smile = self.rotation.draw(("Standby_A15", "Result_A2", "Result_B2"))
 
@@ -84,22 +95,29 @@ class Behavior:
         self.buzz.reset(now)
         self._idle.reset(now, 0)
 
+    def _pour(self, key: str, now: float) -> None:
+        """Only actual orders replace the bottle. A sip in a round is separate."""
+        item = DRINKS[key]
+        self._last_bottle = item.bottle
+        self.buzz.add(item.abv, now)
+
     def _serve(self, key, now):
-        self.drink = Serving(key, now, self._bar)
-        self.buzz.add(DRINKS[key].abv, now)
+        self.drink = Serving(key, now, self._bar, self._voice)
+        self._pour(key, now)
         self._enter("drink", now)
 
     def open(self, stamp: str | None, now: float) -> None:
         """Start a new business day. Ordinary visibility changes never call this."""
         self.interrupt(now)
+        self._last_bottle = None
         self.stamp = VISIT
         self.timer = "off"
         if self.buzz.value:
             self._idle.reset(now, self.buzz.level)
         else:
             self._idle.hold("Standby_A01", now)
-        if stamp in GREETINGS:
-            self._enter("reply", now, GREETINGS[stamp])
+        if stamp in RETURNS:
+            self._enter("reply", now, self.say(RETURNS[stamp]))
         else:
             self._enter("idle", now)
 
@@ -121,17 +139,37 @@ class Behavior:
     def can_roam(self) -> bool:
         return self.mode == "idle" and self.timer == "off"
 
+    @property
+    def table_bottle(self) -> int | None:
+        if self.game:
+            return None
+        # Preview bourbon without committing it until the player confirms.
+        return DRINKS["tea"].bottle if self.mode == "close" else self._last_bottle
+
+    @property
+    def table_stamp(self) -> str | None:
+        return self.stamp if self.stamp in STAMPS else None
+
     def remaining(self, now: float) -> float:
         if self.timer == "running":
             return seconds_left(self._ends_at, now)
         return self._paused_seconds if self.timer == "paused" else 0.0
 
+    def sand_progress(self, now: float) -> float | None:
+        """Fraction already fallen. Keep the glass empty on top until the star is collected."""
+        if self.timer == "off":
+            return None
+        return max(0.0, 1.0 - self.remaining(now) / self.SIT_SECONDS)
+
     @property
     def message(self) -> str:
         if self.drink:
             return self.drink.step.text
-        if self.game and self.game.phase == "result":
-            return "眼力不错嘛，今天算你赢。" if self.game.won else "哎呀，这杯好像比你的轻哦。"
+        if self.game:
+            if self.game.phase == "result":
+                return self._result_line
+            if self.game.phase not in ("shuffle", "cheers"):
+                return ""
         return self._line
 
     @property
@@ -192,6 +230,11 @@ class Behavior:
             if self.game.phase == "done":
                 self.game = None
                 self._rest(now)
+        # Wait for the second tap before drawing a single-pat line. A caption
+        # can outlast the pose without delaying a new click or the sit controls.
+        if (self.mode == "pet" and self.timer == "off" and not self._line
+                and self.DOUBLE_TAP < now - self._since < self.DURATIONS["pet"] + self.PAT_LINGER):
+            self._line = self._pat_line(now)
         while self.mode in self.DURATIONS or self.mode == "cheers":
             duration = CLIP_MS[self._toast] / 1000 if self.mode == "cheers" else self.DURATIONS[self.mode]
             end = self._since + duration
@@ -201,19 +244,23 @@ class Behavior:
                 self._enter("stamp", end)
             elif self.mode == "stamp":
                 self._apply_stamp("没理由", end)
+            elif self.mode == "pet" and self._line:
+                self._enter("idle", end, self._line)
             else:
                 self._rest(end)
+        if self.mode == "idle" and now - self._since >= self.PAT_LINGER:
+            self._line = ""
         if self.mode in ("idle", "sit"):
             self._idle.tick(now, self.buzz.level)
 
     def _apply_stamp(self, stamp: str, now: float) -> None:
         self.stamp = stamp
         self._idle.reset(now, self.buzz.level)
-        self._enter("reply", now, RESPONSES[stamp])
+        self._enter("reply", now, self.say(REPLIES[stamp]))
 
     def _play(self, now: float) -> None:
         self.game = Round(now, self._rng, self.rotation)
-        self._enter("game", now)
+        self._enter("game", now, self.say(SHUFFLE))
 
     def action(self, key: str, now: float, *, pressed_at: float | None = None) -> bool:
         """Accept one action only in its current context. Never queue rejected clicks."""
@@ -225,6 +272,8 @@ class Behavior:
         if self.mode == "pet" and key == "head" and now - self._since <= self.DOUBLE_TAP:
             self._idle.reset(now, self.buzz.level, avoid=self._smile)
             self._rest(now)
+            if self.timer == "off":
+                self._line = self.say(DOUBLE_PAT)
             return True
         if self.drink:
             if key == "head" and self.drink.result and is_loop_pose(self.clip):
@@ -239,7 +288,12 @@ class Behavior:
             return True
         if self.game:
             if key in ("pick0", "pick1", "pick2"):
-                return self.game.pick(int(key[-1]), now)
+                if not self.game.pick(int(key[-1]), now):
+                    return False
+                lines = PLAYER_WINS if self.game.won else FEMME_WINS
+                self._line = self.say(tuple(lines))
+                self._result_line = lines[self._line]
+                return True
             if ((key == "cancel" and self.game.cancel(now))
                     or (key == "collect" and self.game.collect())):
                 self.game = None
@@ -266,17 +320,17 @@ class Behavior:
             if self.return_to_sit:
                 self._rest(now)
             else:
-                self.buzz.add(DRINKS[key].abv, now)
+                self._pour(key, now)
                 self.timer = "running"
                 self._ends_at = now + self.SIT_SECONDS
                 self._enter("accept", now)
         elif self.mode in ("order", "offer") and key == "rose":
-            self.buzz.add(DRINKS[key].abv, now)
+            self._pour(key, now)
             self._enter("cheers", now)
         elif self.mode == "order" and key == "tea":
             self._enter("close", now)
         elif self.mode == "close" and key == "confirm":
-            self.buzz.add(DRINKS["tea"].abv, now)
+            self._pour("tea", now)
             self.timer = "off"
             self._enter("closed", now)
         elif self.mode == "confirm_game" and key == "confirm":

@@ -7,11 +7,16 @@ from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication
 
 from .behavior import Behavior
-from .layout import Layout, SMOKE, TABLE
+from .dialogue import TRAVEL_LINES
+from .layout import Layout, TABLE, oriented_smoke
 from .roam import PEEK_SECONDS, Roamer, RoamClock
 from .scene import Desk, EdgeHand, Walker
 from .settings import Settings
+from .table import CLOSE_SECONDS
 from .windows import is_fullscreen
+
+
+CAPTION_SECONDS = 3
 
 
 class Session(QObject):
@@ -41,6 +46,8 @@ class Session(QObject):
         self.space = None
         self.manual_hide = self.full = self.passthrough = self.menu_open = False
         self.hidden_since = now
+        self._caption_kind = ""
+        self._caption_until = now
         self.opening = True
         self.desk = Desk(assets, self.behavior, self.settings, clock=clock)
         self.desk.grab_clicked.connect(lambda pressed_at: self.action("grab", pressed_at))
@@ -78,6 +85,8 @@ class Session(QObject):
 
     def interval(self):
         if self.hidden:
+            if self.behavior.mode == "closed" and self.desk.isVisible():
+                return 32
             return 32 if self.show_hand and not self.settings.reduced else 300
         if (self.phase in ("leaving", "away", "puff") or self.behavior.game
                 or (self.behavior.drink and self.behavior.drink.key == "catch")):
@@ -103,6 +112,34 @@ class Session(QObject):
             self.behavior.interrupt(now)
         self.changed.emit()
 
+    @property
+    def _can_caption(self):
+        return self.behavior.can_roam and not (self.full or self.passthrough or self.opening)
+
+    def _caption(self, kind, now):
+        # Leaving and hiding never take over the foreground interaction.
+        if not self._can_caption:
+            kind = ""
+        self._caption_kind = kind
+        self._caption_until = now + CAPTION_SECONDS
+        line = self.behavior.say(TRAVEL_LINES[kind]) if kind else ""
+        self.edge.caption = line if kind == "hide" else ""
+        self.desk.caption = line if kind != "hide" else ""
+
+    def _tick_caption(self, now):
+        kind = self._caption_kind
+        if not kind:
+            return
+        if (not self._can_caption
+                or (kind in ("leave", "walk") and self.phase not in ("leaving", "away"))
+                or (kind == "walk" and self.roamer.host is None)):
+            self._caption("", now)
+        elif now >= self._caption_until:
+            # Skip a missed follow-up after sleep or a fallback to the screen edge.
+            follow = (kind == "leave" and self.phase == "away" and self.roamer.host is not None
+                      and now < self._caption_until + CAPTION_SECONDS)
+            self._caption("walk" if follow else "", self._caption_until)
+
     def _clear(self, now):
         if self.phase != "home":
             self._phase("home", now)
@@ -116,6 +153,7 @@ class Session(QObject):
         if hide and not self.manual_hide:
             self.hidden_since = self.clock()
             self._clear(self.hidden_since)
+            self._caption("hide", self.hidden_since)
         elif not hide:
             # The event loop may have slept through the entire hidden period.
             now = self.clock()
@@ -123,6 +161,8 @@ class Session(QObject):
             if self.behavior.mode == "closed":
                 self.opening = True
                 self.behavior.open(None, now)
+            elif self.show_hand:
+                self._caption("restore", now)
         self.manual_hide = hide
         self.refresh(force=True)
         self.changed.emit()
@@ -130,7 +170,7 @@ class Session(QObject):
     def set_passthrough(self, enabled):
         if enabled:
             if self.phase in ("away", "leaving"):
-                self.recall()
+                self.recall(manual=False)
             self.behavior.interrupt(self.clock())
         elif self.passthrough:
             self.idle.reset(self.clock())
@@ -197,15 +237,19 @@ class Session(QObject):
             return False
         self.last_host_check = now
         self._phase("leaving", now)
+        if route != "auto":
+            self._caption("leave", now)
         self.assets.preload("Standby_C01")
         return True
 
-    def recall(self):
+    def recall(self, *, manual=True):
         now = self.clock()
+        if manual and self.phase in ("leaving", "away"):
+            self._caption("recall", now)
         if self.phase == "leaving" or (self.phase == "away" and self.settings.reduced):
             self._phase("home", now)
         elif self.phase == "away":
-            self.contact = self.roamer.point
+            self.contact = self.walker.space.anchor
             self._phase("puff", now)
             self.assets.preload("Bow")
 
@@ -233,7 +277,8 @@ class Session(QObject):
         # A change at the top or left of the desktop can invalidate the frozen
         # contact without affecting the table's layout. Allow numeric roundoff
         # when the effect touches the table or screen edge exactly.
-        effect = Layout(self.contact, self.space.scale, QRectF()).global_rect(SMOKE)
+        bounds = oriented_smoke(self.walker.pose.angle)
+        effect = Layout(self.contact, self.space.scale, QRectF()).global_rect(bounds)
         effect = effect.adjusted(1e-6, 1e-6, -1e-6, -1e-6)
         return (QRectF(self.screen.availableGeometry()).contains(effect)
                 and not effect.intersects(self.space.global_rect(TABLE)))
@@ -242,8 +287,12 @@ class Session(QObject):
         # Freeze the last visible point before a disappearing host can cause
         # a route change on the very frame of the automatic recall.
         if self.phase == "away" and now - self.since >= 30:
-            self.recall()
-        if self.phase in ("leaving", "away") and now - self.last_host_check >= .15:
+            self.recall(manual=False)
+        # Poll moving window edges at about 30 Hz. Keep a clicked pose still
+        # until release, even when another application comes to the front.
+        interval = .03 if self.roamer.host is not None else .15
+        if (self.phase in ("leaving", "away") and not self.walker.pressed
+                and now - self.last_host_check >= interval):
             self.last_host_check = now
             if not self.roamer.refresh(*self._path_args()):
                 self._phase("home", now)
@@ -289,8 +338,17 @@ class Session(QObject):
         if self.timer.isActive() and self.timer.interval() != self.interval():
             self.timer.setInterval(self.interval())
         if self.hidden:
+            self._tick_caption(now)
             self.idle.reset(now)
             self.walker.hide()
+            # Closing commits immediately. Only the already visible desk can
+            # finish the last flame, and a tray reopen may interrupt it.
+            if (self.behavior.mode == "closed" and self.desk.isVisible()
+                    and not (self.full or self.manual_hide or self.settings.reduced)):
+                age = now - self.behavior.clip_started
+                if age < CLOSE_SECONDS:
+                    self.desk.present(self.space, now, "closing", age)
+                    return
             self.desk.hide()
             if self.show_hand:
                 age = 0 if self.settings.reduced else now - self.hidden_since
@@ -306,4 +364,5 @@ class Session(QObject):
             self.leave()
         if self.phase != "home":
             self._travel(now, dt)
+        self._tick_caption(now)
         self.desk.present(self.space, now, self.phase, now - self.since)

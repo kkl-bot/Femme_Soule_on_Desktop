@@ -1,6 +1,6 @@
 """Windows-only native host smoke test. Run with python tools/check_host.py.
 
-Only the child process moves/minimizes its own non-activating test window.
+Only the child process changes its own two non-activating test windows.
 The parent reads real Win32 frames, ignoring all unrelated desktop windows.
 """
 
@@ -10,7 +10,7 @@ from multiprocessing import get_context
 from pathlib import Path
 import sys
 from time import monotonic, sleep
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
@@ -33,10 +33,20 @@ def host(pipe):
     label.move(area.topLeft() + QPoint(48, 194))
     label.show()
     hwnd = int(label.winId())
-    pipe.send(hwnd)
-    show_window = ct.WinDLL("user32").ShowWindow
+    second = QLabel("贴边与窗口层级测试")
+    second.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    second.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    second.resize(330, 220)
+    second.move(area.topLeft() + QPoint(96, 0))
+    other = int(second.winId())
+    pipe.send((hwnd, other))
+    user = ct.WinDLL("user32")
+    show_window = user.ShowWindow
     show_window.argtypes = wt.HWND, ct.c_int
     show_window.restype = wt.BOOL
+    place = user.SetWindowPos
+    place.argtypes = wt.HWND, wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT
+    place.restype = wt.BOOL
 
     def command():
         if not pipe.poll():
@@ -47,11 +57,18 @@ def host(pipe):
             action = "close"
         if action == "move":
             label.move(label.pos() + QPoint(64, 32))
+        elif action in ("front", "back"):
+            second.show()
+            # Reorder only these two handles. Keep position, size and focus.
+            above, below = (other, hwnd) if action == "front" else (hwnd, other)
+            place(below, above, 0, 0, 0, 0, 0x13)  # NOSIZE | NOMOVE | NOACTIVATE
         elif action == "minimize":
+            second.hide()
             show_window(hwnd, 7)  # SW_SHOWMINNOACTIVE
         elif action == "restore":
             show_window(hwnd, 4)  # SW_SHOWNOACTIVATE
         elif action == "close":
+            second.close()
             label.close()
             app.quit()
 
@@ -75,13 +92,16 @@ def wait_for(condition, message):
 def check(screen, pipe, child):
     if not pipe.poll(6):
         raise RuntimeError("Test window failed to start")
-    hwnd = pipe.recv()
+    hwnd, other = pipe.recv()
     area = QRectF(screen.availableGeometry())
     table = QRectF(area.right() - 368, area.bottom() - 96, 352, 80)
-    r = Roamer()
+    rng = Mock()
+    rng.choice.side_effect = lambda paths: next(p for p in paths if p.side == "top")
+    rng.random.return_value = .25
+    r = Roamer(rng)
 
     def frames(s):
-        return [w for w in visible_windows(s) if w.hwnd == hwnd]
+        return [w for w in visible_windows(s, include_background=True) if w.hwnd in (hwnd, other)]
 
     def attach():
         wait_for(lambda: any(w.candidate for w in frames(screen)), "No eligible native host")
@@ -106,6 +126,17 @@ def check(screen, pipe, child):
             return abs(delta.x() - 64) <= 1 and abs(delta.y() - 32) <= 1
 
         wait_for(followed, "Native move did not propagate")
+
+        def on_top(expected, angle):
+            visible = frames(screen)
+            return (len(visible) == 2 and visible[0].hwnd == expected
+                    and r.refresh(screen, table, 1.0) and r.host == expected
+                    and r.point.y() == visible[0].rect.top() and r.pose(1).angle == angle)
+
+        pipe.send("front")
+        wait_for(lambda: on_top(other, 180), "Did not attach inside the top-aligned front window")
+        pipe.send("back")
+        wait_for(lambda: on_top(hwnd, 0), "Did not return outside the other front window")
         pipe.send("minimize")
         check_fallback()
         pipe.send("restore")
@@ -130,7 +161,7 @@ def main():
     peer.close()
     try:
         check(app.primaryScreen(), parent, child)
-        print("PASS: Win32 host detection, motion, minimize, restore, close and fallback")
+        print("PASS: Win32 Z-order, inside/outside contact, motion, minimize, restore, close and fallback")
     finally:
         parent.close()
         child.join(3)

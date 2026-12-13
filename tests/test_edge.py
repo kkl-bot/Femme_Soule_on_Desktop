@@ -133,6 +133,10 @@ class EdgeTests(unittest.TestCase):
         self.s.action("bell")
         self.s.action("tea")
         self.s.action("confirm")
+        self.assertEqual(self.visible(), [self.s.desk])
+        self.assertEqual(self.s.desk.phase, "closing")
+        self.assertFalse(self.s.show_hand)
+        self.advance(1.5)
         self.assertEqual(self.visible(), [])
         self.assertFalse(self.s.show_hand)
 

@@ -8,15 +8,19 @@ from uuid import uuid4
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from src.animations import IDLE_POSES
 from src.assets import Assets, DEFAULT_ROOT
+from src.cards import Cards, PINK
+from src.drinks import FORTUNES
 from src.drinks import MENU
 from src.layout import ACTOR, TABLE, Layout, glass, opaque
 from src.session import Session
 from src.settings import Settings
+from src.table import BOTTLE, COASTER
 from src.tray import Tray
 
 
@@ -122,6 +126,19 @@ class InputTests(unittest.TestCase):
                 self.assertEqual(self.b.clip_started, self.t)
                 self.assertTrue(self.b.loop)
 
+    def test_pink_heart_renders_without_emoji_fonts(self):
+        dream = next(line for line in FORTUNES if line.startswith("梦签"))
+        for scale in (.75, 1, 1.5):
+            image = QImage(300, 50, QImage.Format_ARGB32)
+            image.fill(Qt.transparent)
+            with QPainter(image) as painter:
+                painter.scale(scale, scale)
+                painter.translate(99, 236)
+                Cards(painter, "", {}).serving_line(dream)
+            pink = QColor(PINK).rgb()
+            self.assertTrue(any(image.pixel(x, y) == pink for x in range(int(178*scale))
+                                for y in range(int(29*scale))))
+
     def test_menu_and_hidden_tray_reset_only_the_buzz(self):
         tray = Tray(self.s)
         self.click(-103, -37)
@@ -147,6 +164,57 @@ class InputTests(unittest.TestCase):
         self.assertIsNone(Settings.load(self.path).buzz)
         self.assertEqual(self.b.remaining(self.t), 1499)
 
+    def test_stamp_and_bottle_hit_areas_leave_the_three_glasses_clear(self):
+        table = self.desk.tabletop
+        for scale, stamp in zip((75, 100, 150), ("搞定了", "撑过了", "没理由")):
+            self.s.preference("percent", scale)
+            self.click(-103, -37)
+            self.button("rose")
+            self.advance(2.1)
+            self.button(stamp)
+            self.assertIs(table.bottle, self.assets.bottle(17))
+            self.assertEqual(table.stamp, stamp)
+            self.assertEqual(self.desk.hit(COASTER), "table")
+            self.assertTrue(table.hit(BOTTLE.center()))
+            self.assertFalse(table.hit(BOTTLE.topLeft()))
+            self.click(0, -38)
+            self.assertIsNone(table.bottle)
+            self.assertEqual(table.stamp, stamp)
+            self.advance(2)
+            for slot, x in enumerate((-48, 0, 48)):
+                self.assertEqual(self.desk.hit(QPointF(x, -38)), f"pick{slot}")
+            self.button("cancel")
+            self.assertIs(table.bottle, self.assets.bottle(17))
+
+    def test_sand_follows_elapsed_time_and_freezes_during_pause(self):
+        table = self.desk.tabletop
+        original = table.counter
+        self.click(-103, -37)
+        self.button("soda")
+        self.advance(1)
+        start = table.counter
+        self.assertNotEqual(start, original)
+        self.assertEqual(self.desk.hit(QPointF(-103, -37)), "bell")
+        self.advance(749)
+        self.button("pause")
+        half = table.counter
+        self.assertNotEqual(start, half)
+        self.advance(21)
+        self.assertIs(table.counter, half)
+        self.s.set_hidden(True)
+        self.advance(100)
+        self.s.set_hidden(False)
+        self.advance(.1)
+        self.assertIs(table.counter, half)
+        self.button("resume")
+        self.advance(750)
+        done = table.counter
+        self.assertNotEqual(half, done)
+        self.assertLess(start.pixelColor(73, 55).red(), done.pixelColor(73, 55).red())
+        self.assertGreater(start.pixelColor(73, 36).red(), done.pixelColor(73, 36).red())
+        self.button("star")
+        self.assertEqual(table.counter, original)
+
     def test_drink_tabs_and_click_targets_at_all_sizes(self):
         for size in (75, 100, 150):
             self.s.preference("percent", size)
@@ -161,6 +229,7 @@ class InputTests(unittest.TestCase):
                         self.assertEqual(self.b.page, page)
                         self.button(item.key)
                         self.assertEqual(self.b.drink.key, item.key)
+                        self.assertIs(self.desk.tabletop.bottle, self.assets.bottle(item.bottle))
                         self.assertNotIn("again", self.desk.buttons)
                         self.assertNotEqual(self.desk.hit(QPointF(0, -38)), "cup")
                         self.button("cancel")

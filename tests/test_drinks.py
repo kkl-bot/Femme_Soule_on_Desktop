@@ -5,7 +5,7 @@ import unittest
 
 from src.animations import CLIP_MS, Rotation
 from src.behavior import Behavior
-from src.drinks import DRINKS, FORTUNES, MENU, PAGES, Serving
+from src.drinks import DRINKS, DRINK_LINES, FORTUNES, MENU, PAGES, Serving
 
 
 class DrinkTests(unittest.TestCase):
@@ -89,6 +89,7 @@ class DrinkTests(unittest.TestCase):
             start = i * 4
             b.tick(start + 1.25)
             self.assertEqual(b.clip, "Darling_Trick_CoinToss")
+            self.assertEqual(b.message, "神明真是好欺骗呢。")
             self.assertFalse(b.action("again", start + 2.7899))
             b.tick(start + 2.79)
             self.assertTrue(b.drink.result)
@@ -114,9 +115,13 @@ class DrinkTests(unittest.TestCase):
             self.assertEqual(d.indicator(3.59, False), d.die)
             self.assertEqual(d.indicator(6, True), d.die)
             self.assertEqual(d.step.clip == "Victory_B", d.die == 6)
+            self.assertTrue(d.step.text.startswith("一两三四五六"[d.die - 1] + "点！"))
         self.assertEqual(faces, set(range(1, 7)))
 
     def test_fortunes_rotate_and_match_the_expression(self):
+        self.assertEqual(len(FORTUNES), 8)
+        self.assertIn("甜签 · Darling比酒甜。", FORTUNES)
+        self.assertIn("梦签 · 别过度沉沦哦🩷。", FORTUNES)
         previous = None
         for _ in range(3):
             seen = set()
@@ -194,6 +199,20 @@ class DrinkTests(unittest.TestCase):
         self.assertEqual(d.step.cue, "pose")
         self.assertAlmostEqual(d.clip_started, 100)
         self.assertAlmostEqual(d.tick(200), 108.33)
+
+    def test_replay_rotates_the_line_only_once_per_drink(self):
+        b = Behavior(0, Random(42))
+        for key in ("bell", "page:special", "photo"):
+            self.assertTrue(b.action(key, 0))
+        lines = []
+        for t in (5, 10, 15):
+            b.tick(t)
+            self.assertTrue(b.drink.result)
+            lines.append(b.message)
+            self.assertEqual(b.message, lines[-1])
+            self.assertTrue(b.action("again", t))
+        self.assertEqual(lines[0], "嘻嘻。要记住现在的我哦。")
+        self.assertCountEqual(lines, DRINK_LINES["photo"])
 
     def test_bar_draws_never_change_the_next_cup_game(self):
         plain, play = Behavior(0, Random(84)), Behavior(0, Random(84))

@@ -18,6 +18,7 @@ from src.behavior import GREETINGS
 from src.roam import Pose, RoamClock, Roamer
 from src.session import Session
 from src.settings import Settings
+from src.table import CLOSE_SECONDS, FLAME
 from src.windows import Window
 
 
@@ -94,6 +95,7 @@ class SessionTests(unittest.TestCase):
         self.at(60)
         self.click("pause")
         self.s.set_hidden(True)
+        self.assertEqual(self.s.edge.caption, "")
         self.full = True
         self.at(600)
         self.full = False
@@ -102,6 +104,7 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(self.s.desk.isVisible())
         self.assertEqual(self.b.remaining(self.now), 1440)
         self.s.set_hidden(False)
+        self.assertEqual(self.s.desk.caption, "")
         self.click("resume")
         self.full = True
         self.at(1201)
@@ -119,6 +122,53 @@ class SessionTests(unittest.TestCase):
         self.rng.random.assert_not_called()
         self.click("star")
         self.assertEqual(self.b.mode, "offer")
+
+    def test_edge_caption_rotates_and_yields_to_fullscreen_and_orders(self):
+        self.assertEqual(self.s.desk.caption, "")
+        self.s.set_hidden(True)
+        first = self.s.edge.caption
+        self.assertEqual(first, "看不见我啦。……真的？")
+        self.at(2.99)
+        self.assertEqual(self.s.edge.caption, first)
+        self.at(3)
+        self.assertEqual(self.s.edge.caption, "")
+        self.click("restore")
+        self.assertEqual(self.s.desk.caption, "嘻嘻，还是找到我了。")
+        self.click("bell")
+        self.assertEqual(self.s.desk.caption, "")
+        self.s.set_hidden(True)
+        self.assertTrue(self.s.edge.caption)
+        self.assertNotEqual(self.s.edge.caption, first)
+        self.full = True
+        self.at(3.1)
+        self.full = False
+        self.at(3.2)
+        self.assertEqual(self.s.edge.caption, "")
+
+    def test_manual_window_walk_and_recall_have_short_captions(self):
+        self.windows.return_value = [Window(1, QRectF(30, 150, 300, 400))]
+        self.assertTrue(self.s.leave("window"))
+        self.at(.25)
+        self.assertEqual(self.s.desk.caption, "我要去视察人间啦！")
+        self.at(3)
+        self.assertEqual(self.s.desk.caption, "你看！我走得可直了！")
+        self.click("recall")
+        self.assertEqual(self.s.desk.caption, "来啦来啦！想我了吧？")
+        self.at(5)
+        self.assertEqual(self.s.phase, "home")
+        self.assertTrue(self.s.desk.caption)
+        self.at(6)
+        self.assertEqual(self.s.desk.caption, "")
+
+    def test_screen_fallback_skips_window_line_and_timeout_is_quiet(self):
+        self.assertTrue(self.s.leave("window"))
+        self.at(.25)
+        self.assertTrue(self.s.desk.caption)
+        self.at(3)
+        self.assertEqual(self.s.desk.caption, "")
+        self.at(30.26)
+        self.assertEqual(self.s.phase, "puff")
+        self.assertEqual(self.s.desk.caption, "")
 
     def test_only_confirmed_closing_saves_and_only_visible_opening_consumes(self):
         self.click("bell", "rose")
@@ -150,6 +200,65 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(Settings.load(self.path).coaster)
         self.s.set_hidden(False)
         self.assertEqual(self.b.message, "")
+
+    def test_closing_commits_once_before_flame_dies_and_restores_on_reopen(self):
+        desk = self.s.desk
+        table = desk.tabletop
+        original = self.assets.counter.copy()
+        self.click("bell", "rose")
+        self.at(2)
+        self.click("没理由", "bell", "tea")
+        lit = table.counter
+        self.click("confirm")
+        self.assertEqual(Settings.load(self.path).coaster["stamp"], "没理由")
+        self.assertEqual(desk.phase, "closing")
+        self.assertEqual(desk.hit(QPointF(0, -38)), "")
+        self.assertEqual(table.stamp, "没理由")
+        self.assertTrue(desk.isVisible())
+        self.assertLessEqual(self.s.interval(), 40)
+        def brightness():
+            pixels = table.counter.copy(FLAME)
+            return sum(pixels.pixel(x, y) >> 8 & 255
+                       for x in range(pixels.width()) for y in range(pixels.height()))
+        start = brightness()
+        self.at(2.6)
+        middle = brightness()
+        self.at(3.25)
+        self.assertGreater(start, middle)
+        self.assertGreater(middle, brightness())
+        self.assertTrue(desk.isVisible())
+        self.assertEqual(table.counter.pixelColor(333, 37).alpha(), 0)
+        self.assertEqual(self.assets.counter, original)
+        self.at(2 + CLOSE_SECONDS + .01)
+        self.assertFalse(desk.isVisible())
+        self.s.set_hidden(False)
+        self.assertTrue(desk.isVisible())
+        self.assertEqual(table.counter, lit)
+        self.assertIsNone(table.bottle)
+        self.assertIsNone(table.stamp)
+        self.assertEqual(self.b.message, GREETINGS["没理由"])
+        self.assertIsNone(Settings.load(self.path).coaster)
+
+    def test_reopen_fullscreen_and_reduced_motion_interrupt_closing(self):
+        self.click("bell", "tea", "confirm")
+        self.at(.4)
+        self.s.set_hidden(False)
+        self.assertEqual(self.s.desk.phase, "home")
+        self.assertIsNone(Settings.load(self.path).coaster)
+        self.at(2)
+        self.assertTrue(self.s.desk.isVisible())
+        self.click("bell", "tea", "confirm")
+        self.full = True
+        self.at(2.1)
+        self.assertFalse(self.s.desk.isVisible())
+        self.full = False
+        self.at(2.3)
+        self.assertFalse(self.s.desk.isVisible())
+        self.s.set_hidden(False)
+        self.s.preference("reduced", True)
+        self.click("bell", "tea", "confirm")
+        self.assertFalse(self.s.desk.isVisible())
+        self.assertFalse(self.s.show_hand)
 
     def test_fullscreen_cancels_before_choice_and_preserves_a_locked_result(self):
         self.click("cup")
@@ -317,7 +426,35 @@ class SessionTests(unittest.TestCase):
         self.at(1.48)
         self.assertEqual(self.s.phase, "bow")
 
+    def choose_edge(self, side):
+        rng = Mock()
+        rng.choice.side_effect = lambda paths: next(p for p in paths if p.side == side)
+        rng.random.return_value = .25
+        self.s.roamer = Roamer(rng)
+
+    def test_hold_then_recall_on_inside_left_edge_during_window_switch(self):
+        self.choose_edge("left")
+        self.windows.return_value = [Window(8, QRectF(0, 110, 500, 440))]
+        self.assertTrue(self.s.leave("window"))
+        self.at(.25)
+        w = self.s.walker
+        point, pose = w.space.anchor, w.pose
+        self.assertEqual((point, pose.angle), (QPointF(0, 330), 90))
+        w.pressed = ("recall", point + QPointF(40, 0), self.now)
+        self.windows.return_value = [Window(9, QRectF(350, 180, 440, 380))]
+        self.at(.75)
+        self.assertEqual((w.space.anchor, w.pose), (point, pose))
+        w.pressed = None
+        w.clicked.emit("recall")
+        self.at(.91)
+        self.assertEqual(self.s.phase, "puff")
+        self.assertEqual((w.space.anchor, w.pose), (point, pose))
+        self.assertEqual(w.puff, self.assets.smoke(4))
+        self.at(1.24)
+        self.assertEqual(self.s.phase, "bow")
+
     def test_timeout_does_not_teleport_smoke_when_the_host_disappears(self):
+        self.choose_edge("top")
         self.windows.return_value = [Window(1, QRectF(30, 150, 300, 400))]
         self.assertTrue(self.s.leave("window"))
         self.at(.25)
@@ -330,6 +467,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.s.walker.space.anchor, seen)
 
     def test_top_work_area_change_invalidates_smoke_even_if_table_does_not_move(self):
+        self.choose_edge("top")
         self.windows.return_value = [Window(1, QRectF(30, 150, 300, 400))]
         table = self.s.space
         self.assertTrue(self.s.leave("window"))
@@ -361,10 +499,12 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.s.phase, "leaving")
         self.at(180.21)
         self.assertEqual(self.s.phase, "away")
+        self.assertEqual(self.s.desk.caption, "")
         self.at(210.20)
         self.assertEqual(self.s.phase, "away")
         self.at(210.22)
         self.assertEqual(self.s.phase, "puff")
+        self.assertEqual(self.s.desk.caption, "")
         self.at(212.14)
         self.assertEqual(self.s.phase, "home")
         self.at(812.13)
@@ -394,6 +534,7 @@ class SessionTests(unittest.TestCase):
         self.at(1)
         self.s.set_passthrough(True)
         self.assertEqual(self.s.phase, "puff")
+        self.assertEqual(self.s.desk.caption, "")
         for widget in (self.s.desk, self.s.walker):
             self.assertTrue(widget.windowFlags() & Qt.WindowTransparentForInput)
         self.at(3)

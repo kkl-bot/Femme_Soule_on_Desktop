@@ -70,7 +70,7 @@ class Tray:
         self.options(self.roam, "frequency", [(20, "默认 · 20%"), (10, "低频 · 10%"), (0, "关闭自动巡游")])
         self.roam.addSeparator()
         self.bottom = add(self.roam, "去屏幕下沿", partial(s.leave, "screen"))
-        self.window = add(self.roam, "去窗口上沿", partial(s.leave, "window"))
+        self.window = add(self.roam, "沿窗口边缘走", partial(s.leave, "window"))
         self.reduced = add(m, "减弱动态", lambda enabled: s.preference("reduced", enabled), True)
         self.memory = add(m, "记住杯垫", lambda enabled: s.preference("remember", enabled), True)
         self.passing = add(m, "整只穿透", s.set_passthrough, True)

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import ceil, floor
 
 from PySide6.QtCore import QPointF, QRect, QRectF
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QTransform
 
 TABLE = QRectF(-176, -80, 352, 80)
 ACTOR = QRectF(-160, -192, 320, 180)
@@ -12,6 +12,11 @@ PEEK = QRectF(-163.5, -180, 320, 180)
 SMOKE = QRectF(-72, -144, 144, 144)
 ORDER_SIDE = QRectF(-360, -328, 264, 244)
 ORDER_ABOVE = QRectF(-132, -439, 264, 244)
+
+
+def oriented_smoke(angle: int) -> QRectF:
+    """Walker bounds relative to the midpoint of its contact with the edge."""
+    return QTransform().rotate(angle).mapRect(SMOKE)
 
 
 def glass(x=0, y=-18):
