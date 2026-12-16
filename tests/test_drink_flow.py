@@ -109,7 +109,7 @@ class DrinkFlowTests(unittest.TestCase):
                     b = Behavior(0, Random(9))
                     self.menu(b, 0)
                     self.assertTrue(b.action("rose", 0))
-                    self.assertTrue(b.action("撑过了", 2))
+                    self.assertTrue(b.action("畏惧痛苦", 2))
                     self.menu(b, 3)
                     self.assertTrue(b.action("soda", 3))
                     self.order_extra(b, page, key, 10)
@@ -126,7 +126,7 @@ class DrinkFlowTests(unittest.TestCase):
                     self.assertFalse(b.can_roam)
                     self.menu(b, 41)
                     self.assertTrue(b.action("tea", 41))
-                    self.assertEqual(b.stamp, "撑过了")
+                    self.assertEqual(b.stamp, "畏惧痛苦")
 
     def test_paused_and_expired_sitting_survive_drink_orders(self):
         b = Behavior(0)

@@ -1,4 +1,4 @@
-"""Windows entry point for 留一杯."""
+"""Windows entry point for 万魔殿."""
 
 import argparse
 from hashlib import sha256
@@ -31,13 +31,13 @@ def connect_instance(app, path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="留一杯 · 桌角小酒馆")
+    parser = argparse.ArgumentParser(description="万魔殿 · 桌角小酒馆")
     parser.add_argument("--assets", type=Path, help="指定本地运行素材目录")
     parser.add_argument("--check", action="store_true", help="仅测试包内素材和桌面窗口，然后退出")
     args = parser.parse_args()
     app = QApplication([sys.argv[0]])
     app.setApplicationName("LiuYiBei")
-    app.setApplicationDisplayName("留一杯")
+    app.setApplicationDisplayName("万魔殿")
     app.setQuitOnLastWindowClosed(False)
     try:
         path = default_path()
@@ -76,7 +76,7 @@ def main():
             if sys.stderr is not None:
                 print(error, file=sys.stderr)
         else:
-            QMessageBox.critical(None, "留一杯 · 启动失败", str(error))
+            QMessageBox.critical(None, "万魔殿 · 启动失败", str(error))
         return 1
 
 

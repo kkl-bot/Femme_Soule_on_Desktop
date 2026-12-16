@@ -62,7 +62,7 @@ def main():
     b.action("bell", start)
     b.action("rose", start + 1)
     capture("碰杯", start + 3.1)
-    b.action("撑过了", start + 3.5)
+    b.action("畏惧痛苦", start + 3.5)
     b.action("bell", start + 8)
     b.action("tea", start + 8.5)
     capture("打烊", start + 8.7)

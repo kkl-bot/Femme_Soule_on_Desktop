@@ -1,7 +1,7 @@
 ﻿param([string]$Python = 'python')
 
 $ErrorActionPreference = 'Stop'
-$name = '留一杯'
+$name = '万魔殿'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.FullName
 $build = Join-Path $root 'build'
 $dist = Join-Path $root 'dist'

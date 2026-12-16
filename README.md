@@ -1,4 +1,4 @@
-# 留一杯 · Femme·Soule桌宠
+# 万魔殿 · Femme·Soule桌宠
 
 > 「只喝一杯？好呀。……又没说只能碰一次，对吧？」
 
@@ -9,21 +9,28 @@
 
 ## 版本更新
 
+### [v0.2.1 · 项目名称修改、文本润色与抛硬币小游戏细化](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/tag/v0.2.1)　2026-12-16
+
+- **项目更名**　「留一杯」更名为「万魔殿」。开始菜单和程序文件使用新名称，托盘退出项改为「离开万魔殿」。原有设置、微醺值和待领取的杯垫会保留。
+- **碰杯印章**　「搞定了」「撑过了」分别改为「吞下痛苦」「畏惧痛苦」，对应游戏台词。旧杯垫会对应到新印章，「没理由」「来坐过」保持不变。
+- **桌边对白**　更新摸头、陪坐结束、碰杯、打烊、巡游、抛硬币和叫醒她时的台词，让对白更贴合剧情。点「路西法苦艾酒」还能看到新的入睡和醒来动作。
+- **玛门君度**　在「试手气」里点这杯酒，15 秒内选「正面」或「反面」，梵·醺儿才会抛硬币。落地后会同时显示你的选择和实际结果。猜对和猜错各有不同的台词和动画，点「再来」就能再猜一次。
+
+**从「留一杯」升级**　使用 [v0.1.0](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/tag/v0.1.0) 或 v0.2.0 的玩家，请先右键托盘酒杯，选择「退出留一杯」，再运行 [v0.2.1 安装包](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/download/v0.2.1/Femme-Soule-Desktop-Setup-x64.exe)。无需卸载，安装后从开始菜单打开「万魔殿」即可。
+
 ### [v0.2.0 · 区区蠕动与更丰富的酒桌](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/tag/v0.2.0)　2026-12-14
 
 - **四向贴窗巡游**　右键选择「离桌巡游 → 沿窗口边缘走」。梵·醺儿会变成 **？！区区！？** ，从上、右、下、左四条边中选一条往返。外侧空间不足时翻到同一条边的内侧，？！区区！？底边仍贴着窗框。切换窗口、移动窗框或改变大小时，她会跟着调整位置和朝向。
 - **动态酒桌**　桌上摆放对应酒杯。猜杯时她会先收起酒瓶，给三只杯子腾地方。陪坐时沙漏跟着计时走，暂停时沙子也会停下。碰杯后桌上会留下带印章的杯垫，打烊时烛火逐渐熄灭。
 - **桌边对白**　试试摸头、双戳、猜杯或“叫她回来”。开启「记住杯垫」后，下次开门还能听到与上次印章对应的回应。
 
-从 [v0.1.0](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/tag/v0.1.0) 升级时，先右键托盘酒杯选择「退出留一杯」，再运行新版安装包即可。无需卸载，原有设置会保留。
-
 ## 第一次开张
 
 1. 下载并运行 `Femme-Soule-Desktop-Setup-x64.exe`。安装包已包含运行环境和美术资源，无需安装 Python。
-2. 在开始菜单打开「留一杯」。酒桌固定在主屏右下角，任务栏托盘里会出现一个小酒杯。
+2. 在开始菜单打开「万魔殿」。酒桌固定在主屏右下角，任务栏托盘里会出现一个小酒杯。
 3. 试着戳两下她的头，或者点桌上的沙漏，看看今天想喝什么。
 
-已在 Windows 11 x64 上测试。程序可离线使用，不注册开机启动。更新或卸载前，请右键托盘酒杯，选择「退出留一杯」。卸载可从 Windows 的「设置 → 应用 → 已安装的应用」进入。
+已在 Windows 11 x64 上测试。程序可离线使用，不注册开机启动。更新或卸载前，请右键托盘酒杯，选择「离开万魔殿」。卸载可从 Windows 的「设置 → 应用 → 已安装的应用」进入。
 
 > **关于美术素材**
 >
@@ -62,9 +69,9 @@
 | 酒单 | 编号 | 饮品 | 微醺变化 | 这一杯会发生什么 |
 | --- | ---: | --- | ---: | --- |
 | 常点 | 21 | 贝尔芬格蜂蜜酒 | +1 | 陪坐 25 分钟，可暂停或提前结束。到点亮一颗星，点星碰杯。 |
-| 常点 | 17 | 阿斯莫德杏仁酒 | +1 | 举杯庆祝，选「搞定了」「撑过了」或「没理由」盖章。 |
+| 常点 | 17 | 阿斯莫德杏仁酒 | +1 | 举杯庆祝，选「吞下痛苦」「畏惧痛苦」或「没理由」盖章。 |
 | 常点 | 19 | 别西卜波本 | +5 | 看一眼今天的杯垫，确认打烊后收进托盘。下次开门可以取回。 |
-| 试手气 | 16 | 玛门君度 | +5 | 想好 A、B 两个选项，让她抛硬币。正面选 A，反面选 B。 |
+| 试手气 | 16 | 玛门君度 | +5 | 15 秒内点「正面」或「反面」，选定后抛币。星星是正面，兔子是反面。超时自动收杯，不计输赢。 |
 | 试手气 | 22 | 地狱生命之水 | +9 | 掷一颗六面骰，试试看摇出六点时她会怎么笑。 |
 | 试手气 | 04 | 水 | −3 | 抽一张今晚的签。八张签抽完一轮再洗牌。 |
 | 特调 | 18 | 利维坦阿夸维特 | +5 | 跟着星星吸气 3 秒、呼气 4 秒。 |
@@ -149,16 +156,16 @@ $py = ".\.venv\Scripts\python.exe"
 
 在未锁屏、无遮挡的 Windows 桌面运行 `tools/check_desktop.py` 和 `tools/check_host.py` 可检查原生窗口与鼠标命中。前者支持 `--surfaces-only`、`--motion-only`、`--edge-only` 和 `--drinks-only`。安装构建依赖后，`tools/preview.py` 和 `tools/preview_motion.py` 可在本地生成预览，输出目录不会提交到 Git。
 
-运行 `python tools/preview_motion.py --window-only` 可在模拟窗口上预览四条边的内外侧巡游。运行 `python tools/preview_motion.py --table-only` 可生成动态酒桌预览。仅预览中的陪坐缩短到 6 秒，正式计时保持 25 分钟。
+运行 `python tools/preview_motion.py --coin-only` 可预览玛门君度的两种猜测结果。使用 `--window-only` 可在模拟窗口上预览四条边的内外侧巡游。使用 `--table-only` 可生成动态酒桌预览。仅预览中的陪坐缩短到 6 秒，正式计时保持 25 分钟。
 
 先退出正在运行的目录版。安装 [NSIS 3](https://nsis.sourceforge.io/Download) 并将 `makensis.exe` 所在目录加入 PATH，或给安装包脚本传入 `-MakeNSIS` 路径。
 
 ```powershell
 & $py -m pip install -r requirements-build.txt
 pwsh -NoProfile -File .\tools\build.ps1 -Python $py
-pwsh -NoProfile -File .\tools\installer.ps1 -Version 0.2.0
+pwsh -NoProfile -File .\tools\installer.ps1 -Version 0.2.1
 ```
 
-[PyInstaller 配置](tools/shot.spec) 只收集运行所需的动画和图片，封装成 Qt 资源包。目录版位于 `dist\留一杯\`，可用 `留一杯.exe --check` 检查动画解码和托盘启动。面向用户的安装程序输出到 `dist\Femme-Soule-Desktop-Setup-x64.exe`。发布时只将安装程序附到 GitHub Release，`assets/`、`reference/`、`output/`、`build/` 和 `dist/` 均留在本地。
+[PyInstaller 配置](tools/shot.spec) 只收集运行所需的动画和图片，封装成 Qt 资源包。目录版位于 `dist\万魔殿\`，可用 `万魔殿.exe --check` 检查动画解码和托盘启动。面向用户的安装程序输出到 `dist\Femme-Soule-Desktop-Setup-x64.exe`。发布时只将安装程序附到 GitHub Release，`assets/`、`reference/`、`output/`、`build/` 和 `dist/` 均留在本地。
 
 </details>

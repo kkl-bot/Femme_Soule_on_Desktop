@@ -26,7 +26,7 @@ def host(pipe):
     app.setQuitOnLastWindowClosed(False)
     area = app.primaryScreen().availableGeometry()
     label = QLabel("正在验证窗口跟随，测试完成后自动关闭。")
-    label.setWindowTitle("留一杯 · 窗口测试")
+    label.setWindowTitle("万魔殿 · 窗口测试")
     label.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
     label.setAlignment(Qt.AlignmentFlag.AlignCenter)
     label.resize(320, 86)

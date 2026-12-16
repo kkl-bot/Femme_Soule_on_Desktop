@@ -6,10 +6,12 @@ from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRadialGradient
 
 from .cards import Cards, WINE
+from .dialogue import STAMPS
 from .layout import TABLE, opaque
 
 BOTTLE = QRectF(-82, -74, 56, 56)
 COASTER = QPointF(85, -37)
+STAMP_INKS = dict(zip(STAMPS, (WINE, "#385173", "#843c66"), strict=True))
 CLOSE_SECONDS = 1.45  # Hold the dark wick for the last 300 ms.
 FLAME = QRect(329, 30, 8, 12)
 
@@ -72,7 +74,7 @@ def _snuff(p, counter, light):
 
 def _coaster(p, stamp):
     # Lean the seal against the rose case, clear of the rightmost shot.
-    ink = {"搞定了": WINE, "撑过了": "#385173", "没理由": "#843c66"}[stamp]
+    ink = STAMP_INKS[stamp]
     p.save()
     p.translate(COASTER)
     p.rotate(-8)
@@ -85,10 +87,7 @@ def _coaster(p, stamp):
     p.setPen(QPen(QColor(ink), 1))
     p.setBrush(Qt.NoBrush)
     p.drawEllipse(QRectF(-17.5, -17.5, 35, 35))
-    ui = Cards(p, "", {})
-    ui.spark(0, -11.5, 3.5, ink)
-    ui.spark(0, 11.5, 3, ink)
-    ui.text(QRectF(-20, -9, 40, 18), stamp, 11, ink, True)
+    Cards(p, "", {}).seal(stamp, ink, small=True)
     p.restore()
 
 

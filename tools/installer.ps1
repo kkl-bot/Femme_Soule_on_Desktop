@@ -4,7 +4,7 @@ param(
     [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')]
     [string]$Version,
     [string]$MakeNSIS = 'makensis.exe',
-    [string]$AppDir = (Join-Path $PSScriptRoot '..\dist\留一杯')
+    [string]$AppDir = (Join-Path $PSScriptRoot '..\dist\万魔殿')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,7 +15,7 @@ $stage = Join-Path $root ("build\installer-" + [guid]::NewGuid().ToString('N'))
 $setup = 'Femme-Soule-Desktop-Setup-x64.exe'
 
 # Accept only a fresh onedir layout. Never include the workspace or a loose art directory.
-foreach ($name in '留一杯.exe', '_internal\art.rcc', '_internal\base_library.zip') {
+foreach ($name in '万魔殿.exe', '_internal\art.rcc', '_internal\base_library.zip') {
     if (!(Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) {
         throw "Missing $name. Run tools/build.ps1 first."
     }
@@ -30,7 +30,7 @@ $remove = foreach ($item in $items) {
         throw "Unexpected path in application bundle: $rel"
     }
     if ($item.PSIsContainer) { continue }
-    if ($rel -notin '留一杯.exe', '_internal\art.rcc', '_internal\base_library.zip' -and
+    if ($rel -notin '万魔殿.exe', '_internal\art.rcc', '_internal\base_library.zip' -and
         $rel -notmatch '^_internal\\.+\.(dll|pyd|qm)$') {
         throw "Unexpected file in application bundle: $rel"
     }

@@ -78,9 +78,15 @@ def check_drinks(session):
         assert desk.hit(target) == key
         action(key)
         if key == "coin":
-            QTest.qWait(3000)
-            assert b.drink.result and "again" in desk.buttons
+            for face in ("heads", "tails"):
+                assert desk.hit(desk.buttons[face].center()) == face
+            action("heads")
             clip = "Darling_Trick_CoinToss"
+            assert b.clip == clip and b.drink.guess == "heads"
+            assert not {"heads", "tails", "again"}.intersection(desk.buttons)
+            QTest.qWait(3300)
+            assert b.drink.result and "again" in desk.buttons
+            assert b.drink.won == (b.drink.side == "heads")
         else:
             start = b.drink.started + b.drink.step.duration
             QTest.qWait(max(0, round((start - session.clock()) * 1000) + 430))
@@ -189,7 +195,7 @@ def main():
 
     base = QWidget(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
     base.setAttribute(Qt.WA_ShowWithoutActivating)
-    base.setWindowTitle("留一杯 · 穿透检查")
+    base.setWindowTitle("万魔殿 · 穿透检查")
     screen = app.primaryScreen()
     area = screen.availableGeometry()
     box = Layout.on_screen(area, 150).bounds(

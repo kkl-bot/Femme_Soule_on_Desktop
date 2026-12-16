@@ -42,6 +42,7 @@ MENU = {
 DRINKS = {item.key: item for page in MENU.values() for item in page}
 # The cup game keeps its own score. Each of the three pours has a menu ABV.
 GAME_DRINKS = {10: DRINKS["soda"], 30: DRINKS["coin"], 60: DRINKS["dice"]}
+COIN_SIDES = {"heads": "正面", "tails": "反面"}
 FORTUNES = (
     "上签 · 我签在上面啦！",
     "恋签 · 对象？当然是我。",
@@ -61,12 +62,14 @@ DIE_LINES = (
     "六点！夸我六次，好吗？",
 )
 DRINK_LINES = {
+    "coin_win": ("猜对啦！奖品？当然是我！", "Darling，连命运都听你的呀！", "猜得真准！那你猜我喜欢谁？"),
+    "coin_loss": ("猜错啦！这杯归我咯！", "嘻嘻，硬币也偏心我。", "差一点点。要我借你点运气吗？"),
     "dice": ("借你的杯子摇一摇。", "嘻嘻，要赌点什么？", "让命运也晕一会儿！"),
     "fortune": ("先把愿望藏在杯底。", "咦，水？让我变个戏法！", "偷偷许愿吧。我不偷听。"),
     "mint": ("呼……连叹气都成双了呢。", "欸嘿嘿，呼吸也合拍呢。", "再慢一点，星星又不催你。"),
     "early": ("接早啦。想牵手就说嘛。", "接早啦！你要接的是我？", "接早啦。杯子还舍不得我。"),
     "miss": ("哎呀，杯子溜走啦。", "杯子溜走啦。你可别学它。", "咦？奖杯自己溜走了！"),
-    "wake": ("刚才是杯子在打呼噜。", "我只是在替酒做个梦。", "酒醒了？……咦，是我呀。"),
+    "wake": ("刚才是杯子在打呼噜。", "我只是在替酒做个梦，你也想一起做梦。", "酒醒了？……咦，是我呀。"),
     "photo": ("嘻嘻。要记住现在的我哦。", "我数到三，你就喜欢我！", "刚才那一眼，算约会哦？"),
 }
 
@@ -85,27 +88,26 @@ class Step:
 
 
 class Serving:
-    """One fixed draw per order. Painting and skipped frames never reroll it."""
+    """Only an order or a deliberate guess can draw a new outcome."""
 
     def __init__(self, key: str, now: float, choices: Rotation, voice: Rotation | None = None):
         self.key = key
         self.started = now
         self.die = 0
+        self.guess: str | None = None
+        self.side: str | None = None
+        self._choices = choices
         self._voice = voice or Rotation()
-        self.steps = self._recipe(choices)
+        self.steps = self._recipe()
 
     def _line(self, key):
         return self._voice.draw(DRINK_LINES[key], lead_first=True)
 
-    def _recipe(self, choices):
+    def _recipe(self):
+        choices = self._choices
         if self.key == "coin":
-            heads = choices.rng.choice((True, False))
-            return [
-                Step("Drink_A_Base", "正面选 A，反面选 B。"),
-                Step("Darling_Trick_CoinToss", "神明真是好欺骗呢。"),
-                Step("Result_A2" if heads else "Result_B2",
-                     "正面！选 A 吧。" if heads else "反面！选 B 吧。", 4),
-            ]
+            # The opening gesture plays once. An unanswered prompt simply expires.
+            return [Step("Drink_A_Base", "猜猜看吧！", 15, "guess")]
         if self.key == "dice":
             self.die = choices.rng.randint(1, 6)
             return [
@@ -138,7 +140,7 @@ class Serving:
         if self.key == "nap":
             return [
                 Step("Drink_C1", "喝完这口就……就……"),
-                Step("Standby_C02", "睡着了，点点她试试？", 6, "asleep", True),
+                Step("Standby_C07", "睡着了，点点她试试？", 6, "asleep", True),
                 Step("Standby_A06", "嘘，让她再睡一会儿。", 3),
             ]
         if self.key == "photo":
@@ -147,6 +149,22 @@ class Serving:
                 Step("Drink_C2", self._line("photo"), 4, "pose"),
             ]
         raise ValueError(f"Unknown special drink: {self.key}")
+
+    @property
+    def won(self) -> bool | None:
+        return None if self.side is None else self.guess == self.side
+
+    def _toss(self, guess):
+        self.guess = guess
+        self.side = self._choices.rng.choice(tuple(COIN_SIDES))
+        reveal = "是正面！再来一杯！" if self.side == "heads" else "反面！小兔子真可爱。"
+        # The coin determines the face. Matching the guess determines her reaction.
+        return [
+            Step("Darling_Trick_CoinToss", "神明真是好欺骗呢。", cue="toss"),
+            Step("Victory_B" if self.won else "Result_C", reveal, 1.6, "reveal", True),
+            Step("Result_A2" if self.won else "Result_B2",
+                 self._line("coin_win" if self.won else "coin_loss"), 4),
+        ]
 
     @staticmethod
     def _miss(text):
@@ -159,7 +177,7 @@ class Serving:
 
     @property
     def result(self):
-        return len(self.steps) == 1
+        return len(self.steps) == 1 and self.step.cue != "guess"
 
     @property
     def clip_started(self):
@@ -171,7 +189,7 @@ class Serving:
     def tick(self, now):
         """Return the exact end time on completion, even after a suspended frame."""
         while self.started + self.step.duration - now <= 1e-9:
-            if self.result:
+            if len(self.steps) == 1:
                 return self.started + self.step.duration
             self.started += self.step.duration
             self.steps.pop(0)
@@ -180,14 +198,18 @@ class Serving:
     def act(self, key, now, *, pressed_at=None):
         cue = self.step.cue
         reaction = now if pressed_at is None else pressed_at
-        if key == "grab" and (cue == "ready" or (cue == "flying" and reaction < self.started)):
+        if cue == "guess" and key in COIN_SIDES:
+            if self.started + self.step.duration - now <= 1e-9:
+                return False
+            self.steps = self._toss(key)
+        elif key == "grab" and (cue == "ready" or (cue == "flying" and reaction < self.started)):
             self.steps = self._miss(self._line("early"))
         elif key == "grab" and cue == "flying":
             ms = round((reaction - self.started) * 1000)
             score = f"接住啦！用了 {ms} 毫秒。"
             self.steps = [Step("Drink_B2", score), Step("Victory_B", score, 2, loop=True)]
         elif key == "wake" and cue == "asleep":
-            self.steps = [Step("Standby_C07", "我醒了！"),
+            self.steps = [Step("Standby_B02", "我醒了！"),
                           Step("Standby_A14", self._line("wake"), 4)]
         else:
             return False
@@ -198,6 +220,8 @@ class Serving:
         """Only changes to this value or the current step need an overlay repaint."""
         cue = self.step.cue
         elapsed = max(0, now - self.started)
+        if cue == "guess":
+            return max(0, ceil(self.step.duration - elapsed - 1e-9))
         if cue == "flying":
             # Keep the same catch window with a stationary, visible target in reduced mode.
             return .5 if reduced else min(1., elapsed / self.step.duration)

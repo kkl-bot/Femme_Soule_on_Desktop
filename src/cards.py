@@ -4,10 +4,10 @@ from functools import lru_cache
 from math import ceil
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
 
 from .dialogue import STAMPS
-from .drinks import DRINKS, MENU, PAGES
+from .drinks import COIN_SIDES, DRINKS, MENU, PAGES
 
 INK = "#2b1c35"
 PLUM = "#42293e"
@@ -138,6 +138,11 @@ class Cards:
         # palette at the same scale as the text, without depending on a font.
         rect = QRectF(-99, -236, 178, 29)
         before, heart, after = line.partition("🩷")
+        if not heart and QFontMetricsF(face(13, False)).horizontalAdvance(line) > rect.width():
+            # Break the waking reply between clauses, clear of the replay button.
+            self.text(QRectF(-99, -238, 178, 36), line.replace("，", "，\n", 1),
+                      13, CREAM, False, LEFT | Qt.TextWordWrap)
+            return
         self.text(rect, before, 13, CREAM, False, LEFT)
         if not heart:
             return
@@ -153,6 +158,9 @@ class Cards:
         self.text(rect, after, 13, CREAM, False, LEFT)
 
     def serving(self, drink, assets, indicator, buzz):
+        if drink.key == "coin":
+            self.coin_dialog(drink, indicator, buzz)
+            return
         self.panel(QRectF(-158, -269, 316, 74))
         item = DRINKS[drink.key]
         step = drink.step
@@ -189,6 +197,60 @@ class Cards:
                                                   corner-QPointF(0, y*16)]))
             self.spark(108, -162, 10)
             self.spark(-116, -149, 7)
+
+    def coin_face(self, x, y, side):
+        """The star and rabbit are the same on the choice and the reveal."""
+        self.p.save()
+        self.p.translate(x, y)
+        self.box(QRectF(-13, -11, 26, 26), "#a55337", radius=13)
+        self.box(QRectF(-13, -13, 26, 26), "#ffdd90", radius=13)
+        self.box(QRectF(-10, -10, 20, 20), GOLD, "#ca793f", 10)
+        if side == "heads":
+            self.spark(0, 0, 8, WINE)
+        else:
+            self.p.setPen(Qt.NoPen)
+            self.p.setBrush(QColor(WINE))
+            for sign in (-1, 1):
+                self.p.drawEllipse(QRectF(sign*2.6-1.6, -7.5, 3.2, 8))
+            self.p.drawEllipse(QRectF(-5.5, -2.5, 11, 9))
+            self.p.setBrush(QColor(CREAM))
+            for sign in (-1, 1):
+                self.p.drawEllipse(QPointF(sign*2.3, 1.5), .9, .9)
+        self.p.restore()
+
+    def coin_dialog(self, drink, seconds, buzz):
+        self.panel(QRectF(-158, -310, 316, 115))
+        self.spark(-137, -287, 6)
+        self.text(QRectF(-122, -299, 84, 24), DRINKS["coin"].name, 14, GOLD, True, LEFT)
+        self.text(QRectF(-32, -299, 102, 24), f"微醺 {buzz.value}/{buzz.MAX}", 12, MUTED, False, RIGHT)
+        self.button(QRectF(84, -299, 61, 24), "cancel", "收杯")
+        step = drink.step
+        if step.cue == "guess":
+            self.text(QRectF(-144, -274, 210, 25), step.text, 15, CREAM, True, LEFT)
+            self.text(QRectF(70, -274, 74, 25), f"{seconds} 秒", 12, MUTED, False, RIGHT)
+            for x, (key, label) in zip((-144, 6), COIN_SIDES.items()):
+                rect = QRectF(x, -245, 138, 37)
+                over = self.hover == key
+                self.box(rect, "#714254" if over else PLUM, GOLD if over else "#875568", 7)
+                self.coin_face(x+41, rect.center().y()-1, key)
+                self.text(rect.translated(18, 0), label, 15, CREAM, True)
+                self.buttons[key] = rect
+            return
+
+        # While the hands cover the coin only the player's choice is visible.
+        self.coin_face(-130, -254, drink.guess)
+        self.text(QRectF(-109, -269, 72, 30), f"你猜{COIN_SIDES[drink.guess]}", 13, CREAM, True, LEFT)
+        if step.cue == "toss":
+            self.text(QRectF(-21, -269, 166, 30), "抛币中……", 13, MUTED, False, LEFT)
+        else:
+            self.coin_face(-14, -254, drink.side)
+            self.text(QRectF(7, -269, 72, 30), f"开出{COIN_SIDES[drink.side]}", 13, GOLD, True, LEFT)
+            badge = QRectF(84, -266, 61, 24)
+            self.box(badge, "#93e2d0" if drink.won else GOLD, radius=6)
+            self.text(badge, "猜对了" if drink.won else "猜错了", 13, INK, True)
+        self.text(QRectF(-144, -234, 221, 28), step.text, 13, CREAM, False, LEFT)
+        if drink.result:
+            self.button(QRectF(84, -231, 61, 26), "again", "再来", True)
 
     def line(self, title, width=272, tint=CREAM, *, center=None):
         rect = QRectF(-width/2, -234, width, 39)
@@ -266,6 +328,18 @@ class Cards:
         for i, stamp in enumerate(STAMPS):
             self.button(QRectF(-114 + i*78, -236, 72, 29), stamp, stamp)
 
+    def seal(self, stamp, ink, *, small=False):
+        # Split four characters into a square seal without changing the stamp key.
+        if len(stamp) == 4:
+            size, offset = (11, 6) if small else (15, 9)
+            for y, pair in ((-offset, stamp[:2]), (offset, stamp[2:])):
+                self.text(QRectF(-20, y-12, 40, 24), pair, size, ink, True)
+        else:
+            self.text(QRectF(-20, -9, 40, 18) if small else QRectF(-25, -15, 50, 30),
+                      stamp, 11 if small else 14, ink, True)
+            self.spark(0, -11.5 if small else -16, 3.5 if small else 4, ink)
+            self.spark(0, 11.5 if small else 16, 3 if small else 4, ink)
+
     def closing(self, b, remember):
         self.panel(QRectF(-128, -322, 256, 127))
         self.p.save()
@@ -273,9 +347,7 @@ class Cards:
         self.p.rotate(-9)
         self.box(QRectF(-31, -31, 62, 62), "#ffebcc", GOLD, 31)
         self.box(QRectF(-27, -27, 54, 54), "#ffebcc", WINE, 27)
-        self.text(QRectF(-25, -15, 50, 30), b.stamp, 14, WINE, True)
-        self.spark(0, -16, 4, WINE)
-        self.spark(0, 16, 4, WINE)
+        self.seal(b.stamp, WINE)
         self.p.restore()
         self.text(QRectF(-34, -304, 147, 26), b.message, 15, CREAM, True, LEFT)
         hint = b.closing_hint if remember else "这次不保存杯垫。"
@@ -301,6 +373,8 @@ class Cards:
         elif b.mode == "close":
             self.closing(b, remember)
         elif b.message:
-            self.line(b.message, 296)
+            # Keep long replies between the two stars inside the 352 px desk.
+            advance = QFontMetricsF(face(13, True)).horizontalAdvance(b.message)
+            self.line(b.message, min(344, max(296, ceil(advance) + 52)))
         elif hint:
             self.line(hint, max(116, 56 + len(hint) * 13), GOLD)

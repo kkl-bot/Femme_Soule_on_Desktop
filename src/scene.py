@@ -29,7 +29,7 @@ class Floating(QWidget):
         super().__init__(None, FLAGS)
         self.clock = clock
         self.assets = assets
-        self.setWindowTitle("留一杯")
+        self.setWindowTitle("万魔殿")
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setMouseTracking(True)
@@ -292,7 +292,7 @@ class Desk(Floating):
             bounds = bounds.united(space.order.adjusted(-2, -2, 2, 5))
         if b.drink:
             bounds = QRectF(-176, -273, 352, 273)
-        if b.mode in ("close", "confirm_game", "offer", "stamp"):
+        if b.mode in ("close", "confirm_game", "offer", "stamp") or (b.drink and b.drink.key == "coin"):
             bounds = QRectF(-176, -326, 352, 326)
         signature = (b.mode, b.clip, self.actor.cacheKey() if self.actor else None, self.actor_rect, self.opacity,
                      phase, self.hint, self.caption, self.cups, b.message, b.timer, ceil(b.remaining(now)),

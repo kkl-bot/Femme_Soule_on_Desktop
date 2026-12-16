@@ -75,7 +75,7 @@ class Tray:
         self.memory = add(m, "记住杯垫", lambda enabled: s.preference("remember", enabled), True)
         self.passing = add(m, "整只穿透", s.set_passthrough, True)
         m.addSeparator()
-        add(m, "退出留一杯", QApplication.quit)
+        add(m, "离开万魔殿", QApplication.quit)
         self.icon.setContextMenu(m)
         self.icon.activated.connect(self.activate)
         m.aboutToShow.connect(self.open_menu)
@@ -137,7 +137,7 @@ class Tray:
             tip = "左键隐藏酒桌，右键设置"
         if s.passthrough:
             tip = "穿透中，托盘左键恢复"
-        self.icon.setToolTip(f"留一杯 · {state}\n{tip}")
+        self.icon.setToolTip(f"万魔殿 · {state}\n{tip}")
 
     def open_menu(self):
         self.s.menu_open = True
@@ -161,4 +161,4 @@ class Tray:
                 self.toggle()
 
     def warn(self, message):
-        self.icon.showMessage("留一杯", message, QSystemTrayIcon.Warning, 4500)
+        self.icon.showMessage("万魔殿", message, QSystemTrayIcon.Warning, 4500)

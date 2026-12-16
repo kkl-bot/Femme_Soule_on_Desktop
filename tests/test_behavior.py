@@ -36,7 +36,8 @@ class BehaviorTests(unittest.TestCase):
                     self.assertTrue(self.b.action(item.key, now))
                     self.assertEqual(self.b.table_bottle, item.bottle)
                     if item.key == "coin":
-                        self.assertTrue(self.b.action("again", now + 3))
+                        self.assertTrue(self.b.action("heads", now + .5))
+                        self.assertTrue(self.b.action("again", now + 4))
                         self.assertEqual(self.b.table_bottle, item.bottle)
                     now += 30
                     self.b.tick(now)
@@ -50,7 +51,7 @@ class BehaviorTests(unittest.TestCase):
         self.order("rose")
         self.assertEqual(self.b.table_bottle, 17)
         self.assertIsNone(self.b.table_stamp)
-        self.assertTrue(self.b.action("搞定了", 2))
+        self.assertTrue(self.b.action("吞下痛苦", 2))
         self.order("tea", 3)
         self.assertEqual(self.b.table_bottle, 19)
         self.assertTrue(self.b.action("cancel", 4))
@@ -58,24 +59,24 @@ class BehaviorTests(unittest.TestCase):
         self.order("tea", 5)
         self.b.interrupt(6)
         self.assertEqual(self.b.table_bottle, 17)
-        self.assertEqual(self.b.table_stamp, "搞定了")
+        self.assertEqual(self.b.table_stamp, "吞下痛苦")
         self.order("tea", 7)
         self.assertTrue(self.b.action("confirm", 8))
         self.assertEqual(self.b.table_bottle, 19)
-        self.assertEqual(self.b.table_stamp, "搞定了")
+        self.assertEqual(self.b.table_stamp, "吞下痛苦")
         self.b.open(self.b.stamp, 9)
-        self.assertEqual(self.b.message, GREETINGS["搞定了"])
+        self.assertEqual(self.b.message, GREETINGS["吞下痛苦"])
         self.assertIsNone(self.b.table_bottle)
         self.assertIsNone(self.b.table_stamp)
 
     def test_game_only_borrows_the_bottles_space(self):
         self.order("rose")
-        self.b.action("撑过了", 2)
+        self.b.action("畏惧痛苦", 2)
         for t, finish in ((3, "cancel"), (30, "timeout"), (60, "interrupt"), (90, "finish")):
             with self.subTest(finish=finish):
                 self.assertTrue(self.b.action("cup", t))
                 self.assertIsNone(self.b.table_bottle)
-                self.assertEqual(self.b.table_stamp, "撑过了")
+                self.assertEqual(self.b.table_stamp, "畏惧痛苦")
                 if finish == "cancel":
                     self.assertTrue(self.b.action("cancel", t + 1))
                 else:
@@ -88,7 +89,7 @@ class BehaviorTests(unittest.TestCase):
                     else:
                         self.b.tick(t + 20)
                 self.assertEqual(self.b.table_bottle, 17)
-                self.assertEqual(self.b.table_stamp, "撑过了")
+                self.assertEqual(self.b.table_stamp, "畏惧痛苦")
 
     def test_sand_uses_the_live_timer_during_drinks_and_pauses(self):
         self.assertIsNone(self.b.sand_progress(0))
@@ -324,8 +325,8 @@ class BehaviorTests(unittest.TestCase):
 
     def test_fractional_clock_respects_order_and_stamp_boundaries(self):
         self.order("rose", 1.95)
-        self.assertTrue(self.b.action("撑过了", 3.32))
-        self.assertEqual(self.b.stamp, "撑过了")
+        self.assertTrue(self.b.action("畏惧痛苦", 3.32))
+        self.assertEqual(self.b.stamp, "畏惧痛苦")
         self.assertTrue(self.b.action("bell", 3.37))
         self.assertFalse(self.b.action("tea", 11.37))
         self.assertEqual(self.b.mode, "idle")
@@ -371,14 +372,14 @@ class BehaviorTests(unittest.TestCase):
 
     def test_stamp_timeout_overwrites_only_latest_toast(self):
         self.order("rose")
-        self.b.action("撑过了", 2)
+        self.b.action("畏惧痛苦", 2)
         self.order("rose", 10)
         self.assertEqual(self.b.clip, "Cheers_B")
         self.b.tick(11.999)
         self.assertEqual(self.b.mode, "cheers")
         self.b.tick(16.999)
         self.assertEqual(self.b.mode, "stamp")
-        self.assertEqual(self.b.stamp, "撑过了")
+        self.assertEqual(self.b.stamp, "畏惧痛苦")
         self.b.tick(17)
         self.assertEqual(self.b.stamp, "没理由")
         self.assertEqual(self.b.table_stamp, "没理由")
@@ -389,12 +390,12 @@ class BehaviorTests(unittest.TestCase):
     def test_toast_while_sitting_and_confirmed_close(self):
         self.sit()
         self.order("rose", 1)
-        self.b.action("搞定了", 3)
+        self.b.action("吞下痛苦", 3)
         self.b.tick(7)
         self.assertEqual(self.b.mode, "sit")
         self.assertEqual(self.b.remaining(7), 1493)
         self.order("tea", 10)
-        self.assertEqual(self.b.stamp, "搞定了")
+        self.assertEqual(self.b.stamp, "吞下痛苦")
         self.assertEqual(self.b.timer, "running")
         self.assertTrue(self.b.action("confirm", 12))
         self.assertEqual(self.b.timer, "off")
@@ -402,7 +403,7 @@ class BehaviorTests(unittest.TestCase):
 
     def test_game_ignores_repeated_input_and_keeps_coaster(self):
         self.order("rose")
-        self.b.action("撑过了", 2)
+        self.b.action("畏惧痛苦", 2)
         self.b.action("cup", 3)
         self.assertFalse(self.b.action("pick1", 4.3))
         self.assertIn(self.b.clip, ("Shuffle_A", "Shuffle_B"))
@@ -425,7 +426,7 @@ class BehaviorTests(unittest.TestCase):
         self.b.tick(5 + end)
         self.assertTrue(self.b.can_roam)
         self.assertIsNone(self.b.game)
-        self.assertEqual(self.b.stamp, "撑过了")
+        self.assertEqual(self.b.stamp, "畏惧痛苦")
 
     def test_game_cleanup_before_or_after_pick_and_after_timeout(self):
         self.b.action("cup", 0)

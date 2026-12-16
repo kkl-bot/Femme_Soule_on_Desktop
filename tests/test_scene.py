@@ -66,11 +66,11 @@ class LayoutTests(unittest.TestCase):
             path.write_text(content)
             self.assertEqual(Settings.load(path), Settings())
         s = Settings(85, 10, True)
-        s.close_shop("搞定了")
+        s.close_shop("吞下痛苦")
         s.save(path)
         loaded = Settings.load(path)
         self.assertEqual(loaded, s)
-        self.assertEqual(loaded.take_coaster(), "搞定了")
+        self.assertEqual(loaded.take_coaster(), "吞下痛苦")
         self.assertIsNone(loaded.take_coaster())
 
 
@@ -166,7 +166,7 @@ class InputTests(unittest.TestCase):
 
     def test_stamp_and_bottle_hit_areas_leave_the_three_glasses_clear(self):
         table = self.desk.tabletop
-        for scale, stamp in zip((75, 100, 150), ("搞定了", "撑过了", "没理由")):
+        for scale, stamp in zip((75, 100, 150), ("吞下痛苦", "畏惧痛苦", "没理由")):
             self.s.preference("percent", scale)
             self.click(-103, -37)
             self.button("rose")
@@ -240,12 +240,12 @@ class InputTests(unittest.TestCase):
         self.button("page:special")
         self.button("nap")
         self.advance(4)
-        self.assertEqual(self.b.clip, "Standby_C02")
-        self.assertIn("wake", self.desk.buttons)
-        self.assertEqual(self.desk.hit(QPointF(0, -104)), "wake")
-        self.assertEqual(self.desk.hit(QPointF(-140, -145)), "")
-        self.click(0, -104)
         self.assertEqual(self.b.clip, "Standby_C07")
+        self.assertIn("wake", self.desk.buttons)
+        self.assertEqual(self.desk.hit(QPointF(-9, -95)), "wake")
+        self.assertEqual(self.desk.hit(QPointF(-140, -145)), "")
+        self.click(-9, -95)
+        self.assertEqual(self.b.clip, "Standby_B02")
         self.advance(1.2)
         self.button("again")
         self.assertEqual(self.b.clip, "Drink_C1")
@@ -431,6 +431,9 @@ class InputTests(unittest.TestCase):
 
     def test_tray_commands_and_persistence(self):
         tray = Tray(self.s)
+        self.assertEqual(self.desk.windowTitle(), "万魔殿")
+        self.assertEqual(tray.icon.toolTip(), "万魔殿 · 桌角小酒馆\n左键隐藏酒桌，右键设置")
+        self.assertIn("离开万魔殿", [action.text() for action in tray.menu.actions()])
         tray.sizes.actions()[0].trigger()
         self.assertEqual(self.s.settings.percent, 75)
         tray.roam.actions()[1].trigger()

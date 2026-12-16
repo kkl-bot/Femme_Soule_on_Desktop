@@ -2,6 +2,7 @@
 
 from random import Random
 import unittest
+from unittest.mock import patch
 
 from src.animations import CLIP_MS, Rotation
 from src.behavior import Behavior
@@ -34,7 +35,7 @@ class DrinkTests(unittest.TestCase):
         self.assertEqual(b.buzz.value, 13)
         for key in ("bell", "soda", "bell", "rose"):
             self.assertTrue(b.action(key, 12))
-        for key in ("撑过了", "bell", "tea", "confirm"):
+        for key in ("畏惧痛苦", "bell", "tea", "confirm"):
             self.assertTrue(b.action(key, 15))
         self.assertEqual(b.buzz.value, 19)
 
@@ -53,9 +54,9 @@ class DrinkTests(unittest.TestCase):
 
     def test_result_continues_playing_after_the_card_times_out(self):
         b = Behavior(0, Random(3))
-        for key in ("bell", "page:luck", "coin"):
+        for key in ("bell", "page:luck", "coin", "heads"):
             self.assertTrue(b.action(key, 0))
-        b.tick(3)
+        b.tick(4)
         clip, start = b.clip, b.clip_started
         self.assertTrue(b.loop)
         b.tick(121)
@@ -79,28 +80,65 @@ class DrinkTests(unittest.TestCase):
                 self.assertNotIn(sequence, sequences)
                 sequences.add(sequence)
 
-    def test_coin_is_only_revealed_after_the_catch_and_replay_is_explicit(self):
+    def test_coin_waits_for_a_guess_and_never_tosses_on_timeout(self):
+        b = Behavior(0, Random(21))
+        with patch.object(b._bar.rng, "choice") as draw:
+            for key in ("bell", "page:luck", "coin"):
+                self.assertTrue(b.action(key, 0))
+            d = b.drink
+            self.assertEqual(d.indicator(0, False), 15)
+            self.assertEqual(d.indicator(14.999, True), 1)
+            self.assertFalse(b.action("again", 10))
+            self.assertEqual(b.message, "猜猜看吧！")
+            self.assertIsNone(d.guess)
+            self.assertIsNone(d.won)
+            self.assertFalse(b.action("tails", 15))
+            self.assertEqual(b.mode, "idle")
+            self.assertIsNone(b.drink)
+            draw.assert_not_called()
+
+    def test_coin_reaction_depends_on_match_not_which_face_landed(self):
+        for side in ("heads", "tails"):
+            for guess in ("heads", "tails"):
+                with self.subTest(side=side, guess=guess), patch.object(
+                        self.choices.rng, "choice", return_value=side) as draw:
+                    d = Serving("coin", 0, self.choices)
+                    t = 14.999
+                    d.tick(t)
+                    draw.assert_not_called()
+                    self.assertTrue(d.act(guess, t))
+                    self.assertFalse(d.act("tails" if guess == "heads" else "heads", t))
+                    d.tick(t + 1.539)
+                    self.assertEqual(d.step.clip, "Darling_Trick_CoinToss")
+                    self.assertEqual(d.step.text, "神明真是好欺骗呢。")
+                    self.assertFalse(d.result)
+                    d.tick(t + 1.54)
+                    won = guess == side
+                    self.assertEqual((d.guess, d.side, d.won), (guess, side, won))
+                    self.assertEqual(d.step.text, "是正面！再来一杯！" if side == "heads" else "反面！小兔子真可爱。")
+                    self.assertEqual(d.step.clip, "Victory_B" if won else "Result_C")
+                    self.assertFalse(d.result)
+                    d.tick(t + 3.14)
+                    self.assertTrue(d.result)
+                    self.assertEqual(d.step.clip, "Result_A2" if won else "Result_B2")
+                    self.assertIn(d.step.text, DRINK_LINES["coin_win" if won else "coin_loss"])
+                    self.assertAlmostEqual(d.tick(t + 50), t + 7.14)
+                    draw.assert_called_once_with(("heads", "tails"))
+
+    def test_coin_replay_requires_a_fresh_choice_and_charges_once_per_order(self):
         b = Behavior(0, Random(21))
         for key in ("bell", "page:luck", "coin"):
             self.assertTrue(b.action(key, 0))
-        self.assertEqual(b.clip, "Drink_A_Base")
-        outcomes = set()
-        for i in range(12):
-            start = i * 4
-            b.tick(start + 1.25)
-            self.assertEqual(b.clip, "Darling_Trick_CoinToss")
-            self.assertEqual(b.message, "神明真是好欺骗呢。")
-            self.assertFalse(b.action("again", start + 2.7899))
-            b.tick(start + 2.79)
-            self.assertTrue(b.drink.result)
-            outcomes.add(b.clip)
-            line = b.message
-            self.assertIn("正面" if b.clip == "Result_A2" else "反面", line)
-            b.tick(start + 3.99)
-            self.assertEqual(line, b.message)
-            self.assertTrue(b.action("again", start + 4))
-            self.assertEqual(b.clip, "Drink_A_Base")
-        self.assertEqual(outcomes, {"Result_A2", "Result_B2"})
+        self.assertTrue(b.action("heads", 1))
+        self.assertFalse(b.action("again", 4.139))
+        self.assertEqual(b.buzz.value, 5)
+        self.assertTrue(b.action("again", 4.14))
+        self.assertEqual(b.buzz.value, 10)
+        self.assertEqual((b.drink.guess, b.drink.side), (None, None))
+        self.assertTrue(b.action("tails", 5))
+        b.tick(12.14)
+        self.assertIsNone(b.drink)
+        self.assertEqual(b.buzz.value, 10)
 
     def test_die_animation_is_cosmetic_and_all_six_results_are_reachable(self):
         faces = set()
@@ -176,14 +214,16 @@ class DrinkTests(unittest.TestCase):
             d = Serving("nap", 0, self.choices)
             self.assertFalse(d.act("wake", 0))
             d.tick(3.5)
-            self.assertEqual(d.step.clip, "Standby_C02")
+            self.assertEqual(d.step.clip, "Standby_C07")
             self.assertTrue(d.step.loop)
             if wake:
                 self.assertTrue(d.act("wake", 5))
                 self.assertFalse(d.act("wake", 5.1))
-                self.assertEqual(d.step.clip, "Standby_C07")
-                d.tick(6)
+                self.assertEqual(d.step.clip, "Standby_B02")
+                self.assertEqual(d.step.text, "我醒了！")
+                d.tick(5.5)
                 self.assertEqual(d.step.clip, "Standby_A14")
+                self.assertIn(d.step.text, DRINK_LINES["wake"])
             else:
                 d.tick(9.5)
                 self.assertFalse(d.act("wake", 9.5))

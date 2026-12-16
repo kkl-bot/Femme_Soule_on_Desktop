@@ -60,24 +60,41 @@ def idle(assets):
         desk.hide()
 
 
-def drinks(assets):
+def drinks(assets, *, coin_only=False):
     behavior = Behavior(0, Random(9))
-    desk = Desk(assets, behavior, Settings(percent=120))
-    # The side menu and the result above the counter share a fixed camera.
-    view = ORDER_SIDE.united(QRectF(-176, -330, 352, 330)).adjusted(-14, -14, 14, 14)
-    space = Layout(view.topLeft() * -1.2, 1.2, ORDER_SIDE)
+    settings = Settings(percent=150 if coin_only else 120)
+    desk = Desk(assets, behavior, settings)
+    if coin_only:
+        view = QRectF(-176, -312, 352, 312)
+        # Use the real toss twice. With this seed both land heads, so changing
+        # the guess demonstrates both reactions to the very same outcome.
+        sequence = (
+            ("bell", 0), ("page:luck", 0), ("coin", 1640), ("heads", 5160),
+            ("again", 1440), ("tails", 5160), ("cancel", 480),
+        )
+    else:
+        # The side menu and the result above the counter share a fixed camera.
+        view = ORDER_SIDE.united(QRectF(-176, -330, 352, 330))
+        sequence = (
+            ("bell", 1680), ("page:luck", 1400), ("page:special", 1400),
+            ("page:luck", 920), ("coin", 1440), ("heads", 4800), ("cancel", 480),
+            ("bell", 1080), ("page:special", 1120), ("photo", 5760), ("cancel", 480),
+            ("bell", 1480), ("reset_buzz", 1200), ("cancel", 480),
+        )
+    view = view.adjusted(-14, -14, 14, 14)
+    scale = settings.percent / 100
+    space = Layout(view.topLeft() * -scale, scale, ORDER_SIDE)
     size = (view.size() * space.scale).toSize()
-    # Dwell times include the complete 2.8 s toss and 4.33 s photo animation.
     # Highlight the next control in the last 400 ms of each shot.
-    sequence = (
-        ("bell", 1680), ("page:luck", 1400), ("page:special", 1400),
-        ("page:luck", 920), ("coin", 4320), ("cancel", 480),
-        ("bell", 1080), ("page:special", 1120), ("photo", 5760), ("cancel", 480),
-        ("bell", 1480), ("reset_buzz", 1200), ("cancel", 480),
-    )
     start = 0
     try:
         for i, (action, duration) in enumerate(sequence):
+            if action in ("heads", "tails", "again"):
+                if action not in desk.buttons or desk.hit(desk.buttons[action].center()) != action:
+                    raise RuntimeError(f"Missing coin control: {action}")
+            if coin_only and action in ("again", "cancel"):
+                if not behavior.drink.result or behavior.drink.won != (action == "again"):
+                    raise RuntimeError("Expected a correct guess followed by a miss")
             if not behavior.action(action, start / 1000):
                 raise RuntimeError(f"Rejected preview action {action} at {start} ms")
             next_action = sequence[i + 1][0] if i + 1 < len(sequence) else ""
@@ -104,7 +121,7 @@ def tabletop(assets):
             640: ("bell", "soda"),
             7120: ("star",),
             8360: ("rose",),
-            10320: ("搞定了",),
+            10320: ("吞下痛苦",),
             11920: ("cup",),
             14560: ("cancel",),
             15520: ("bell", "tea"),
@@ -311,6 +328,9 @@ def main():
         QFontDatabase.addApplicationFont(str(fonts / font))
     OUTPUT.mkdir(parents=True, exist_ok=True)
     assets = Assets()
+    if "--coin-only" in sys.argv:
+        encode("玛门君度", drinks(assets, coin_only=True))
+        return
     if "--window-only" in sys.argv:
         encode("贴边巡游", window_trip(assets))
         return
@@ -324,6 +344,7 @@ def main():
     if "--edge-only" in sys.argv:
         return
     encode("酒单", drinks(assets))
+    encode("玛门君度", drinks(assets, coin_only=True))
     encode("动态酒桌", tabletop(assets))
     encode("待机轮换", idle(assets))
     encode("她输了", play(assets, 118, True))

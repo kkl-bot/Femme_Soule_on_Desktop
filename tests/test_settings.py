@@ -1,6 +1,7 @@
 """Exercise the settings reader without touching the user's profile."""
 
 from codecs import BOM_UTF8
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock
@@ -15,6 +16,18 @@ def read_settings(payload: bytes) -> Settings:
 
 
 class SettingsTests(unittest.TestCase):
+    def test_coasters_from_before_the_rename_keep_the_same_choice(self):
+        for stored, expected in (("搞定了", "吞下痛苦"), ("撑过了", "畏惧痛苦"),
+                                 ("吞下痛苦", "吞下痛苦"), ("畏惧痛苦", "畏惧痛苦"),
+                                 ("没理由", "没理由"), ("来坐过", "来坐过")):
+            with self.subTest(stored=stored):
+                data = {"percent": 125, "coaster": {"stamp": stored, "date": "2026-12-13"}}
+                settings = read_settings(json.dumps(data).encode())
+                self.assertEqual(settings.percent, 125)
+                self.assertEqual(settings.coaster, {"stamp": expected, "date": "2026-12-13"})
+                self.assertEqual(settings.take_coaster(), expected)
+                self.assertIsNone(settings.take_coaster())
+
     def test_bom_preserves_preferences_including_disabled_memory(self):
         data = ('{"percent":150,"remember":false,"edge":"left",'
                 '"coaster":{"stamp":"搞定了","date":"2026-12-13"}}').encode("utf-8")
