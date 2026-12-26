@@ -7,7 +7,7 @@ import sys
 
 
 root = Path(SPECPATH).resolve().parent
-app = "万魔殿"
+app = "万魔殿-Codex" if "--codex" in sys.argv else "万魔殿"
 cup = root / "assets/cup&liquor/cup.png"
 art = Path(workpath) / "art.rcc"
 subprocess.run([sys.executable, "-B", root / "tools/pack_art.py", art], check=True)

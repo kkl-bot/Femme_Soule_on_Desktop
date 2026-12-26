@@ -13,15 +13,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from PIL import Image
-from PySide6.QtCore import QPointF, QRect, QRectF
-from PySide6.QtGui import QColor, QFontDatabase, QImage, QPainter
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QFontDatabase, QImage, QMouseEvent, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication
 
 from src.assets import Assets
 from src.animations import Idle
 from src.behavior import Behavior
 from src.cards import Cards, GOLD, INK, PINK, PLUM
+from src.codex_card import CodexCard
+from src.codex_feed import Limit, Quota, Status
 from src.layout import Layout, ORDER_SIDE
+from src.navigation import normal
 from src.roam import PEEK_SECONDS, Roamer
 from src.scene import Desk, Walker
 from src.session import Session
@@ -266,7 +269,9 @@ def window_trip(assets):
                 # Fix only the choice of edge and starting phase.
                 rng = SimpleNamespace(choice=lambda paths, index=i: paths[index], random=lambda: .04)
                 roamer = Roamer(rng)
-                for ms in range(0, 2800, STEP_MS):
+                # Stop before the first corner. The separate multi-window
+                # preview exercises automatic turns and cross-window jumps.
+                for ms in range(0, 2440, STEP_MS):
                     snapped = ms >= 1440
                     rect = frame.translated(144 * dx, 144 * dy) if snapped else frame
                     windows.return_value = [Window(1, rect), back]
@@ -296,6 +301,121 @@ def window_trip(assets):
                     yield canvas
     finally:
         walker.hide()
+
+
+def roaming(assets):
+    """Use real Qt drag events, guide and motion on two synthetic hosts."""
+    area = QRect(0, 0, 900, 548)
+    first = QRectF(74, 210, 302, 250)
+    second = Window(2, QRectF(535, 205, 290, 255))
+    now = 0.
+    far = QPointF(-500, -500)
+    with (patch.object(Settings, "load", return_value=Settings()),
+          patch("src.roam.visible_windows") as windows,
+          patch("src.session.QCursor") as cursor):
+        cursor.pos.return_value = far
+        session = Session(assets, None, clock=lambda: now, fullscreen=lambda _: False)
+        session.screen = SimpleNamespace(availableGeometry=lambda: area)
+        session.space = Layout(QPointF(1400, 520), 1., QRectF())
+        session.last_screen_check = float("inf")
+        session.roamer = Roamer(SimpleNamespace(choice=lambda paths: paths[0], random=lambda: .2))
+        w = session.walker
+
+        def mouse(kind, pos):
+            held = Qt.NoButton if kind == QEvent.MouseButtonRelease else Qt.LeftButton
+            button = Qt.NoButton if kind == QEvent.MouseMove else Qt.LeftButton
+            event = QMouseEvent(kind, pos - QPointF(w.pos()), pos, button, held, Qt.NoModifier)
+            QApplication.sendEvent(w, event)
+
+        try:
+            session.refresh()
+            for ms in range(0, 12200, STEP_MS):
+                now = ms / 1000
+                shift = max(0, min(1, (now - 9) / 1.2))
+                a = Window(1, first.translated(64 * shift, -43 * shift))
+                windows.return_value = [a, second]
+                if ms == 0:
+                    assert session.leave("window")
+                session.refresh()
+                if ms == 3600:
+                    assert session.roamer.host == second.hwnd
+                    start = w.space.anchor + normal(w.pose.angle) * 40
+                    mouse(QEvent.MouseButtonPress, start)
+                if 3600 <= ms <= 5560:
+                    t = min(1., (ms - 3600) / 1520)
+                    u = t * t * (3 - 2 * t)
+                    pos = start * (1 - u) + QPointF(225, 158) * u - QPointF(0, 330 * t * (1 - t))
+                    mouse(QEvent.MouseMove, pos)
+                    if ms == 5560:
+                        assert w.guide.isVisible()
+                        mouse(QEvent.MouseButtonRelease, pos)
+                if ms == 9000:
+                    assert session.roamer.host == 1 and w.pose.angle == 90
+                if ms == 10640:
+                    session.action("jump")
+                if ms == 12000:
+                    assert session.roamer.host == 2
+                caption = ("沿着窗框，跳到隔壁" if ms < 3600 else
+                           "按住拖动，金线标出落点" if ms <= 5560 else
+                           "松手贴窗，绕过拐角" if ms < 9000 else
+                           "跟着窗框一起走" if ms < 10640 else "右键 · 跳到另一扇窗")
+                canvas = capture(area.width(), area.height())
+                with QPainter(canvas) as painter:
+                    ui = Cards(painter, "", {})
+                    ui.box(QRectF(320, 13, 260, 34), INK, radius=17)
+                    ui.text(QRectF(320, 13, 260, 34), caption, 15, GOLD, True)
+                    for host, name, color in [(second, "B", "#364158"), (a, "A", PLUM)]:
+                        box = host.rect
+                        ui.box(box.translated(0, 5), "#26a36477", radius=12)
+                        ui.box(box, INK, radius=12)
+                        ui.box(box.adjusted(3, 30, -3, -3), color, radius=9)
+                        for j, accent in enumerate((PINK, GOLD, "#93e2d0")):
+                            ui.box(QRectF(box.x()+13+j*15, box.y()+11, 8, 8), accent, radius=4)
+                        ui.text(box.adjusted(0, 28, 0, 0), name, 45, "#57fff5e2", True)
+                    for window in (w, w.guide):
+                        if window.isVisible():
+                            window.render(painter, window.pos())
+                    if 3600 <= ms <= 5560:
+                        painter.setPen(QPen(QColor(INK), 2))
+                        painter.setBrush(QColor("#fff8e9"))
+                        painter.drawPolygon(QPolygonF([pos+QPointF(x, y) for x, y in
+                                            ((0, 0), (1, 22), (7, 17), (12, 27), (17, 25),
+                                             (12, 15), (20, 14))]))
+                yield canvas
+        finally:
+            session.stop()
+
+
+def codex_trip(assets):
+    """Demonstration values only. Rendering previews never opens real sessions."""
+    desk = Desk(assets, Behavior(0, Random(2)), Settings())
+    card = CodexCard()
+    space = Layout(QPointF(476, 460), 1.2, ORDER_SIDE)
+    epoch = 1798130400
+    quota = Quota((Limit(300, 68, epoch + 4500), Limit(10080, 82, epoch + 320000)), epoch)
+    stages = {0: "thinking", 3200: "editing", 6400: "running", 8400: "waiting", 10600: "done"}
+    try:
+        for ms in range(0, 14520, STEP_MS):
+            now = ms / 1000
+            if ms in stages:
+                status = Status(stages[ms], "gpt-6.3-astra", "persistent", epoch - 148,
+                                epoch + now, quota)
+                card.update(status, "", now, react=True)
+            if ms == 1280:
+                card.opened = True
+            if ms == 4840:
+                card.react(now)
+            if ms == 12960:
+                card.opened = False
+            desk.b.tick(now)
+            desk.present(space, now, codex=card, wall=epoch+now)
+            canvas = capture(724, 492, desk)
+            with QPainter(canvas) as painter:
+                ui = Cards(painter, "", {})
+                ui.text(QRectF(50, 23, 247, 28), "Codex 联动演示 · 模拟任务与额度", 14, PLUM, True)
+            yield canvas
+    finally:
+        desk.hide()
 
 
 def encode(name, source):
@@ -333,6 +453,12 @@ def main():
         return
     if "--window-only" in sys.argv:
         encode("贴边巡游", window_trip(assets))
+        return
+    if "--roam-only" in sys.argv:
+        encode("离桌巡游", roaming(assets))
+        return
+    if "--codex-only" in sys.argv:
+        encode("Codex联动", codex_trip(assets))
         return
     if "--table-only" in sys.argv:
         encode("动态酒桌", tabletop(assets))

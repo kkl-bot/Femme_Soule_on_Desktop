@@ -16,8 +16,9 @@ from .table import Tabletop
 
 FLAGS = (Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
          | Qt.NoDropShadowWindowHint)
+CLICK_DISTANCE_SQUARED = 6 ** 2
 HINTS = {"head": "摸摸头 · 双戳换动作", "bell": "点单", "cup": "猜一杯 · 点数小的赢",
-         "table": "右键打开设置", "recall": "叫她回来"}
+         "table": "右键打开设置", "recall": "叫她回来", "codex:open": "查看模型、思考模式和额度"}
 
 
 class Floating(QWidget):
@@ -116,7 +117,7 @@ class Floating(QWidget):
 
     def mouseMoveEvent(self, event):
         pos = event.globalPosition()
-        if self.pressed and distance_squared(pos, self.pressed[1]) > 36:
+        if self.pressed and distance_squared(pos, self.pressed[1]) > CLICK_DISTANCE_SQUARED:
             self.pressed = None
         self._hover(self.hit(self.space.inverse(pos)))
 
@@ -126,7 +127,8 @@ class Floating(QWidget):
             return
         target, start, pressed_at = pressed
         pos = event.globalPosition()
-        if distance_squared(pos, start) <= 36 and target == self.hit(self.space.inverse(pos)):
+        if (distance_squared(pos, start) <= CLICK_DISTANCE_SQUARED
+                and target == self.hit(self.space.inverse(pos))):
             self.confirm_click(target, pressed_at)
 
     def confirm_click(self, target, pressed_at):
@@ -226,6 +228,7 @@ class Desk(Floating):
         self.cups = ()
         self.phase = "home"
         self.hint = ""
+        self.codex = None
 
     def confirm_click(self, target, pressed_at):
         # Commit only a valid click, but score the reaction at button-down.
@@ -240,9 +243,11 @@ class Desk(Floating):
             self.clicked.emit("cancel")
         super().changeEvent(event)
 
-    def present(self, space, now, phase="home", elapsed=0.0):
+    def present(self, space, now, phase="home", elapsed=0.0, *, codex=None, wall=0):
         self.phase, self.now = phase, now
         b = self.b
+        self.codex = codex
+        card = codex.prepare(now, wall) if codex else None
         table_state = self.tabletop.update(b, now, self.settings.reduced, elapsed if phase == "closing" else None)
         self.indicator = b.drink.indicator(now, self.settings.reduced) if b.drink else None
         self.opacity = 1.0
@@ -260,6 +265,10 @@ class Desk(Floating):
         elif phase in ("home", "leaving", "closing"):
             dt = now - b.clip_started
             clip = b.clip
+            loop = b.loop
+            if codex and codex.clip:
+                clip, dt = codex.clip, now - codex.since
+                loop = is_loop_pose(clip)
             if clip == "Standby_C01":
                 # Peek beside the glass instead of hiding her eyes behind it.
                 self.actor_rect = ACTOR.translated(43, 0)
@@ -268,13 +277,13 @@ class Desk(Floating):
                 dt *= CLIP_MS[clip] / (2000 * b.game.SWAP)
             if self.settings.reduced:
                 # Some pratfalls end on a transparent frame.
-                dt = 0 if b.loop or b.mode == "idle" else CLIP_MS[clip] * .0006
+                dt = 0 if loop else CLIP_MS[clip] * .0006
                 if b.drink and clip == "Drink_C2":
                     # Avoid the silhouette mid-sip and keep both hands in the final pose.
                     dt = CLIP_MS[clip] / 1000 if b.drink.step.cue == "pose" else .25
                 elif clip == "Standby_C07":
                     dt = .05
-            self.actor = self.assets.frame(clip, dt, b.loop)
+            self.actor = self.assets.frame(clip, dt, loop)
             if phase == "leaving":
                 self.opacity = max(0, 1 - elapsed / .2)
         # After the reveal, the scores move to the header. Keep the low poses
@@ -288,7 +297,7 @@ class Desk(Floating):
         if self.passthrough:
             self.hint = ""
         bounds = QRectF(-176, -247, 352, 247)
-        if b.mode == "order":
+        if b.mode == "order" or (codex and codex.opened):
             bounds = bounds.united(space.order.adjusted(-2, -2, 2, 5))
         if b.drink:
             bounds = QRectF(-176, -273, 352, 273)
@@ -298,7 +307,7 @@ class Desk(Floating):
                      phase, self.hint, self.caption, self.cups, b.message, b.timer, ceil(b.remaining(now)),
                      b.game.phase if b.game else None, ceil(b.game.remaining(now)) if b.game else None,
                      b.page, b.buzz.value, b.drink.step if b.drink else None,
-                     self.indicator, self.settings.remember, table_state)
+                     self.indicator, self.settings.remember, table_state, card)
         self.display(space, bounds, signature)
 
     def hit(self, pt):
@@ -339,7 +348,8 @@ class Desk(Floating):
         if opaque(self.assets.cup, glass(), pt):
             return "cup"
         if self.actor is not None and opaque(self.actor, self.actor_rect, pt):
-            head_only = self.b.clip in ("Standby_C01", "Standby_C07")
+            clip = self.codex.clip if self.codex and self.codex.clip else self.b.clip
+            head_only = clip in ("Standby_C01", "Standby_C07")
             return "head" if head_only or pt.y() < -105 else "bell"
         return ""
 
@@ -390,16 +400,120 @@ class Desk(Floating):
             ui.spark(-89, -60, 5)
         if self.caption:
             ui.line(self.caption, 240)
+        elif self.codex:
+            self.codex.draw(ui, self.space.order)
+            if self.hint and not self.codex.opened and not self.codex.line:
+                ui.line(self.hint, 252, GOLD)
         elif self.phase in ("home", "away"):
             ui.overlay(self.b, self.now, self.space.order, self.assets, self.settings.remember,
                        self.hint, self.indicator)
 
 
+class DropGuide(Floating):
+    """A small, input-transparent marker on the actual destination ledge."""
+
+    def __init__(self, assets):
+        super().__init__(assets)
+        self.setWindowFlag(Qt.WindowTransparentForInput)
+        self.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def hit(self, pt):
+        return ""
+
+    def present(self, point, angle, scale, *, home=False):
+        self.angle, self.home = angle, home
+        bounds = QTransform().rotate(angle).mapRect(QRectF(-68, -30, 136, 30))
+        self.display(Layout(point, scale, QRectF()), bounds, (angle, home))
+
+    def draw(self, p):
+        p.rotate(self.angle)
+        ui = Cards(p, "", {})
+        if self.home:
+            label = QRectF(-25, -26, 50, 22)
+            ui.box(label, INK, GOLD, 8)
+            ui.text(label, "回桌", 13, PINK, True)
+            return
+        ui.box(QRectF(-55, -6, 110, 6), INK, GOLD, 3)
+        ui.box(QRectF(-43, -4, 86, 2), PINK, radius=1)
+        for x in (-60, 60):
+            ui.spark(x, -8, 8, INK)
+            ui.spark(x, -8, 6, GOLD)
+        ui.spark(0, -10, 6, PINK)
+
+
 class Walker(Floating):
+    dragged = Signal()
+    dropped = Signal(QPointF, QPointF)
+
     def __init__(self, assets):
         super().__init__(assets)
         self.actor = self.puff = None
         self.pose = None
+        self.guide = DropGuide(assets)
+        self.drag_position = None
+
+    @property
+    def dragging(self):
+        return self.drag_position is not None
+
+    def cancel_press(self):
+        self.pressed = self.drag_position = None
+        self.guide.hide()
+        self._hover("")
+
+    def hideEvent(self, event):
+        self.cancel_press()
+        super().hideEvent(event)
+
+    def event(self, event):
+        if event.type() == QEvent.UngrabMouse and self.pressed:
+            self.cancel_press()
+        return super().event(event)
+
+    def _hover(self, target):
+        if not self.dragging:
+            super()._hover(target)
+            self.setCursor(Qt.OpenHandCursor if target else Qt.ArrowCursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.RightButton and self.pressed:
+            self.cancel_press()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if not self.pressed:
+            return super().mouseMoveEvent(event)
+        if not event.buttons() & Qt.LeftButton:
+            self.cancel_press()
+            return
+        pos = event.globalPosition()
+        if self.dragging or distance_squared(pos, self.pressed[1]) > CLICK_DISTANCE_SQUARED:
+            # Qt keeps delivering moves outside the original widget during a
+            # button press. Local coordinates would drift as the window moves.
+            self.drag_position = pos
+            self.setCursor(Qt.ClosedHandCursor)
+            self.dragged.emit()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        if self.pressed and not self.passthrough:
+            start, pos = self.pressed[1], event.globalPosition()
+            # A fast drag may arrive as just press and release. Conversely,
+            # returning to the start during a drag must never trigger recall.
+            if self.dragging or distance_squared(pos, start) > CLICK_DISTANCE_SQUARED:
+                self.cancel_press()
+                self.dropped.emit(start, pos)
+                return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and self.pressed:
+            self.cancel_press()
+            return
+        super().keyPressEvent(event)
 
     def present(self, point, scale, pose):
         self.puff = None
@@ -420,7 +534,7 @@ class Walker(Floating):
         space = Layout(point, scale, QRectF())
         # The window may be stationary when the cursor is nearby. Include
         # subpixel animation and flips in the invalidation key as well.
-        signature = (self.pose, self.actor.cacheKey() if self.actor else None,
+        signature = (self.pose, self.dragging, self.actor.cacheKey() if self.actor else None,
                      self.puff.cacheKey() if self.puff else None)
         self.display(space, oriented_smoke(self.pose.angle), signature)
 
@@ -446,6 +560,18 @@ class Walker(Floating):
             p.setRenderHint(QPainter.SmoothPixmapTransform)
             p.drawImage(PEEK, self.actor)
             p.restore()
+            if self.puff is None and (self.dragging or self.pose.airborne):
+                # The native peek ends on a straight cut. Give it a visible
+                # support while the window frame is no longer underneath it.
+                p.save()
+                p.setOpacity(1. if self.dragging else min(1., self.pose.airborne * 3))
+                ui = Cards(p, "", {})
+                ui.box(QRectF(-62, -5, 124, 5), INK, GOLD, 2.5)
+                ui.box(QRectF(-46, -3, 92, 2), PINK, radius=1)
+                for sign in (-1, 1):
+                    ui.spark(sign * 63, -8, 6)
+                    ui.spark(sign * 68, -20, 3, PINK)
+                p.restore()
         if self.puff is not None:
             p.setRenderHint(QPainter.SmoothPixmapTransform, False)
             p.drawImage(SMOKE, self.puff)

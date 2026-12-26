@@ -11,6 +11,7 @@ from uuid import uuid4
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QMouseEvent, QTransform
 from PySide6.QtWidgets import QApplication
 
 from src.assets import Assets, DEFAULT_ROOT
@@ -19,6 +20,7 @@ from src.roam import Pose, RoamClock, Roamer
 from src.session import Session
 from src.settings import Settings
 from src.table import CLOSE_SECONDS, FLAME
+from src.tray import Tray
 from src.windows import Window
 
 
@@ -431,6 +433,152 @@ class SessionTests(unittest.TestCase):
         rng.choice.side_effect = lambda paths: next(p for p in paths if p.side == side)
         rng.random.return_value = .25
         self.s.roamer = Roamer(rng)
+
+    def mouse(self, kind, pos):
+        """Only dispatch to our widget, including moves outside its old bounds."""
+        w = self.s.walker
+        button = Qt.NoButton if kind == QEvent.MouseMove else Qt.LeftButton
+        held = Qt.NoButton if kind == QEvent.MouseButtonRelease else Qt.LeftButton
+        event = QMouseEvent(kind, pos - QPointF(w.pos()), pos, button, held, Qt.NoModifier)
+        self.app.sendEvent(w, event)
+
+    def grab_walker(self):
+        w = self.s.walker
+        normal = QTransform().rotate(w.pose.angle).map(QPointF(0, -40))
+        press = w.space.anchor + normal * w.space.scale
+        self.mouse(QEvent.MouseButtonPress, press)
+        self.assertTrue(w.pressed)
+        return press
+
+    def test_drag_over_timeout_to_background_rim_then_recall_by_light_click(self):
+        self.windows.return_value = [Window(1, QRectF(90, 230, 400, 280)),
+                                     Window(2, QRectF(650, 250, 420, 300))]
+        self.assertTrue(self.s.leave("screen"))
+        self.at(.25)
+        w = self.s.walker
+        press = self.grab_walker()
+        self.mouse(QEvent.MouseMove, press + QPointF(6, 0))
+        self.assertFalse(w.dragging)
+        dest = QPointF(787, 180)
+        self.mouse(QEvent.MouseMove, dest)
+        self.assertEqual(w.space.anchor, dest + QPointF(0, 40))
+        self.assertEqual(w.cursor().shape(), Qt.ClosedHandCursor)
+        self.assertTrue(w.guide.isVisible())
+        self.assertTrue(w.guide.windowFlags() & Qt.WindowTransparentForInput)
+        self.assertEqual(w.guide.space.anchor, QPointF(787, 250))
+        self.at(31)
+        self.assertEqual(self.s.phase, "away")
+        self.mouse(QEvent.MouseButtonRelease, dest)
+        self.assertFalse(w.guide.isVisible())
+        self.assertFalse(w.dragging)
+        self.assertIsNone(w.pressed)
+        self.at(31.8)
+        self.assertEqual(self.s.roamer.host, 2)
+        self.assertEqual(w.space.anchor, QPointF(787, 250))
+        self.assertEqual(self.s.phase, "away")
+        press = self.grab_walker()
+        self.mouse(QEvent.MouseButtonRelease, press + QPointF(2, 0))
+        self.assertEqual(self.s.phase, "puff")
+
+    def test_release_rescans_after_window_closes_and_fast_drag_needs_no_move(self):
+        self.choose_edge("right")
+        self.windows.return_value = [Window(3, QRectF(250, 260, 340, 330))]
+        self.s.preference("percent", 125)
+        self.assertTrue(self.s.leave("window"))
+        self.at(.25)
+        w = self.s.walker
+        self.grab_walker()
+        self.mouse(QEvent.MouseMove, QPointF(300, 200))
+        self.assertTrue(w.guide.isVisible())
+        self.assertEqual(w.guide.space.anchor.y(), 260)
+        self.windows.return_value = []
+        self.mouse(QEvent.MouseButtonRelease, QPointF(300, 200))
+        self.at(1.2)
+        self.assertIsNone(self.s.roamer.host)
+        self.assertEqual(w.pose.angle, 0)
+        self.assertEqual(w.space.anchor.y(), 800)
+        self.grab_walker()
+        self.mouse(QEvent.MouseButtonRelease, QPointF(173, 750))
+        self.assertEqual(w.space.anchor, QPointF(173, 800))
+        self.assertEqual(self.s.phase, "away")
+
+    def test_drag_back_to_origin_lost_capture_and_fullscreen(self):
+        self.assertTrue(self.s.leave("screen"))
+        self.at(.25)
+        w = self.s.walker
+        start = self.grab_walker()
+        self.mouse(QEvent.MouseMove, QPointF(365, 130))
+        self.mouse(QEvent.MouseButtonRelease, start)
+        self.assertEqual(self.s.phase, "away")
+        self.at(1.)
+        original = w.space.anchor
+        self.grab_walker()
+        self.mouse(QEvent.MouseMove, QPointF(550, 380))
+        self.app.sendEvent(w, QEvent(QEvent.UngrabMouse))
+        self.assertFalse(w.guide.isVisible())
+        self.assertIsNone(w.pressed)
+        self.at(1.)
+        self.assertEqual(w.space.anchor, original)
+        self.grab_walker()
+        self.mouse(QEvent.MouseMove, QPointF(200, 300))
+        self.full = True
+        self.at(1.1)
+        self.assertFalse(w.dragging)
+        self.assertFalse(w.guide.isVisible())
+        self.assertFalse(w.isVisible())
+        self.mouse(QEvent.MouseButtonRelease, QPointF(200, 300))
+        self.assertEqual(self.s.phase, "home")
+
+    def test_drag_to_counter_and_reduced_motion_placements(self):
+        self.assertTrue(self.s.leave("screen"))
+        self.at(.25)
+        w = self.s.walker
+        self.grab_walker()
+        counter = self.s.space.anchor - QPointF(0, 40)
+        self.mouse(QEvent.MouseMove, counter)
+        self.assertTrue(w.guide.home)
+        self.mouse(QEvent.MouseButtonRelease, counter)
+        self.assertFalse(w.guide.isVisible())
+        self.assertEqual(self.s.phase, "bow")
+        self.at(2)
+        self.s.preference("reduced", True)
+        self.assertTrue(self.s.leave("screen"))
+        self.at(2.3)
+        self.grab_walker()
+        self.mouse(QEvent.MouseButtonRelease, QPointF(440, 315))
+        self.assertFalse(self.s.roamer.flying)
+        self.assertEqual(w.space.anchor, QPointF(440, 800))
+        self.at(15)
+        self.assertEqual(w.space.anchor, QPointF(440, 800))
+        self.assertFalse(self.s.can_steer)
+
+    def test_tray_steers_and_an_airborne_click_recalls_at_the_visible_pose(self):
+        tray = Tray(self.s)
+        self.assertFalse(tray.jump.isVisible())
+        self.choose_edge("top")
+        self.windows.return_value = [Window(1, QRectF(90, 230, 400, 280))]
+        tray.window.trigger()
+        self.at(.25)
+        w = self.s.walker
+        self.assertTrue(tray.jump.isVisible())
+        before = w.pose.facing_right
+        tray.reverse.trigger()
+        self.assertNotEqual(w.pose.facing_right, before)
+        tray.jump.trigger()
+        self.assertEqual(self.s.desk.caption, "没有能落脚的窗啦。")
+        self.windows.return_value.append(Window(2, QRectF(650, 250, 420, 300)))
+        tray.jump.trigger()
+        self.at(.54)
+        self.assertEqual(self.s.desk.caption, "")
+        self.assertTrue(self.s.roamer.flying)
+        self.assertGreater(w.pose.airborne, 0)
+        point, pose = w.space.anchor, w.pose
+        start = self.grab_walker()
+        self.at(.85)
+        self.assertEqual((w.space.anchor, w.pose), (point, pose))
+        self.mouse(QEvent.MouseButtonRelease, start)
+        self.assertEqual(self.s.phase, "puff")
+        self.assertEqual((w.space.anchor, w.pose), (point, pose))
 
     def test_hold_then_recall_on_inside_left_edge_during_window_switch(self):
         self.choose_edge("left")

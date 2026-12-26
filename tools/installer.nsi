@@ -23,7 +23,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "美术素材归各自权利人所有"
 
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装万魔殿"
-!define MUI_WELCOMEPAGE_TEXT "把一间小酒馆放在桌面右下角。$\r$\n$\r$\n本程序仅为当前用户安装，并在开始菜单创建快捷方式。$\r$\n$\r$\n如果万魔殿正在运行，请先右键托盘里的小酒杯，选择「离开万魔殿」。"
+!define MUI_WELCOMEPAGE_TEXT "把一间小酒馆放在桌面右下角。$\r$\n$\r$\n仅为当前用户安装。开始菜单提供「万魔殿」和「万魔殿 - Codex 联动」两个入口。普通启动默认关闭联动，联动时会读取本机 Codex 会话状态。$\r$\n$\r$\n如果万魔殿正在运行，请先右键托盘里的小酒杯，选择「离开万魔殿」。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP}.exe"
@@ -95,6 +95,7 @@ Section "万魔殿"
     File /r "${APPDIR}\*"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${APP}.exe"
+    CreateShortcut "$SMPROGRAMS\${APP} - Codex 联动.lnk" "$INSTDIR\${APP}.exe" "--codex"
     ${If} $4 == "$INSTDIR\${LEGACY_APP}.exe"
         Call RemoveLegacyShortcut
         Delete "$INSTDIR\${LEGACY_APP}.exe"
@@ -115,6 +116,7 @@ Section "Uninstall"
     !insertmacro CheckRunning "${APP}" current
     !include "${STAGE}\remove.nsh"
     Delete "$SMPROGRAMS\${APP}.lnk"
+    Delete "$SMPROGRAMS\${APP} - Codex 联动.lnk"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"

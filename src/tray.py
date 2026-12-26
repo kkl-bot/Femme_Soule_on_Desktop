@@ -58,6 +58,8 @@ class Tray:
         m.setWindowFlag(Qt.WindowStaysOnTopHint)
         self.show_action = add(m, "隐藏酒桌", self.toggle)
         self.recall = add(m, "叫她回来", s.recall)
+        self.jump = add(m, "跳到另一扇窗", partial(s.action, "jump"))
+        self.reverse = add(m, "掉头走", partial(s.action, "reverse"))
         self.play = add(m, "猜一杯", lambda: s.action("cup"))
         self.order = add(m, "点单", lambda: s.action("bell"))
         self.reset_buzz = add(m, "重置微醺", lambda: s.action("reset_buzz"))
@@ -71,6 +73,14 @@ class Tray:
         self.roam.addSeparator()
         self.bottom = add(self.roam, "去屏幕下沿", partial(s.leave, "screen"))
         self.window = add(self.roam, "沿窗口边缘走", partial(s.leave, "window"))
+        self.codex_menu = m.addMenu("Codex 联动")
+        self.codex_menu.setStyle(self.style)
+        self.linked = add(self.codex_menu, "本次启用联动", s.set_codex, True)
+        self.codex_info = [self.codex_menu.addAction("") for _ in range(4)]
+        for item in self.codex_info:
+            item.setEnabled(False)
+        self.card = add(self.codex_menu, "展开状态牌", self.toggle_card)
+        self.quota = add(self.codex_menu, "联网刷新额度", partial(s.action, "codex:refresh"))
         self.reduced = add(m, "减弱动态", lambda enabled: s.preference("reduced", enabled), True)
         self.memory = add(m, "记住杯垫", lambda enabled: s.preference("remember", enabled), True)
         self.passing = add(m, "整只穿透", s.set_passthrough, True)
@@ -107,6 +117,9 @@ class Tray:
         closed = s.behavior.mode == "closed"
         self.show_action.setText("重新开门" if closed else "显示酒桌" if s.manual_hide else "隐藏酒桌")
         self.recall.setEnabled(s.phase in ("leaving", "away"))
+        for action in (self.jump, self.reverse):
+            action.setVisible(s.phase == "away" and not s.settings.reduced)
+            action.setEnabled(s.can_steer)
         self.bottom.setEnabled(s.can_leave)
         self.window.setEnabled(s.can_leave)
         clicking = not s.hidden and not s.passthrough and s.phase == "home"
@@ -125,6 +138,7 @@ class Tray:
         self.passing.setChecked(s.passthrough)
         self.reduced.setChecked(s.settings.reduced)
         self.memory.setChecked(s.settings.remember)
+        self.sync_codex()
         if closed:
             state, tip = "已打烊", "左键重新开门，右键设置"
         elif s.full:
@@ -132,12 +146,43 @@ class Tray:
         elif s.manual_hide:
             state = f"已收至屏幕{EDGE_LABELS[s.settings.edge]}"
             tip = "点击手臂恢复，右键设置"
+        elif s.phase == "away":
+            state, tip = "巡游中", "轻点她叫回，按住拖动，右键设置"
         else:
-            state = "巡游中" if s.phase == "away" else "桌角小酒馆"
+            state = "桌角小酒馆"
             tip = "左键隐藏酒桌，右键设置"
         if s.passthrough:
             tip = "穿透中，托盘左键恢复"
+        elif s.codex and not s.hidden:
+            tip = f"Codex · {s.codex.label}　{tip}"
         self.icon.setToolTip(f"万魔殿 · {state}\n{tip}")
+
+    def sync_codex(self):
+        s, card = self.s, self.s.codex
+        self.linked.setChecked(card is not None)
+        self.card.setVisible(card is not None)
+        self.quota.setVisible(card is not None)
+        self.codex_menu.setTitle(f"Codex · {card.label}" if card else "Codex 联动")
+        details = []
+        if card:
+            from .codex_card import percent
+            status = card.status
+            details = ["模型　" + (status.model or "未提供"), "思考模式　" + card.effort]
+            if status.quota:
+                details += [f"{w.period}　{percent(w, s.wall_clock())}" for w in status.quota.windows]
+            else:
+                details.append("额度　暂无数据")
+            self.card.setText("收起状态牌" if card.opened else "展开状态牌")
+            self.card.setEnabled(s.can_show_codex)
+            self.quota.setEnabled(not s.hidden and not s.passthrough and not s.link.request.pending)
+        for i, item in enumerate(self.codex_info):
+            item.setVisible(i < len(details))
+            if i < len(details):
+                item.setText(details[i])
+
+    def toggle_card(self):
+        if self.s.codex:
+            self.s.action("codex:close" if self.s.codex.opened else "codex:open")
 
     def open_menu(self):
         self.s.menu_open = True

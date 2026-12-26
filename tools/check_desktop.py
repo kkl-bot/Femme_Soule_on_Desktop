@@ -4,10 +4,11 @@ import ctypes as ct
 from ctypes import wintypes as wt
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import QEvent, QObject, QPointF, Qt
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -16,6 +17,7 @@ from src.assets import Assets
 from src.layout import Layout, TABLE
 from src.session import Session
 from src.tray import Tray
+from src.windows import Window
 
 
 class FrameProbe(QObject):
@@ -47,6 +49,42 @@ def check_motion(session):
     session.recall()
     QTest.qWait(600)
     assert not session.walker.isVisible() and session.phase == "bow"
+
+
+def check_drag(session, get_style):
+    """Send local mouse events only to our real layered walker and inspect the guide HWND."""
+    with patch("src.roam.visible_windows") as frames:
+        area = QRectF(QApplication.primaryScreen().availableGeometry())
+        origin = area.topLeft()
+        first = Window(1, QRectF(30, 170, 290, 240).translated(origin))
+        second = Window(2, QRectF(490, 210, 285, 235).translated(origin))
+        frames.return_value = [first, second]
+        session.start()
+        assert session.leave("screen")
+        QTest.qWait(560)
+        w = session.walker
+        press = w.space.anchor - QPointF(0, 40)
+        dest = origin + QPointF(620, 148)
+        for kind, pos, button, held in (
+            (QEvent.MouseButtonPress, press, Qt.LeftButton, Qt.LeftButton),
+            (QEvent.MouseMove, dest, Qt.NoButton, Qt.LeftButton),
+            (QEvent.MouseButtonRelease, dest, Qt.LeftButton, Qt.NoButton),
+        ):
+            event = QMouseEvent(kind, pos - QPointF(w.pos()), pos, button, held, Qt.NoModifier)
+            QApplication.sendEvent(w, event)
+            QTest.qWait(90)
+            if kind == QEvent.MouseMove:
+                assert w.dragging and w.guide.isVisible()
+                assert get_style(int(w.guide.winId()), -20) & 0x20, "guide is not input transparent"
+                assert w.guide.space.anchor == origin + QPointF(620, 210)
+        QTest.qWait(400)
+        assert not w.guide.isVisible() and session.roamer.host == 2
+        session.action("jump")
+        QTest.qWait(120)
+        assert session.roamer.flying
+        QTest.qWait(1100)
+        assert session.roamer.host == 1 and not session.roamer.flying
+        print("PASS: native pickup, transparent drop guide, release, landing and jump")
 
 
 def check_drinks(session):
@@ -205,7 +243,7 @@ def main():
     session = Session(Assets(), Path(__file__).parent / ".check-unused.json",
                       fullscreen=lambda _: False)
     session.path = None  # Never persist the test pours.
-    if {"--edge-only", "--motion-only", "--drinks-only", "--surfaces-only"}.intersection(sys.argv):
+    if {"--edge-only", "--motion-only", "--roam-only", "--drinks-only", "--surfaces-only"}.intersection(sys.argv):
         try:
             if "--surfaces-only" in sys.argv:
                 check_surfaces(session, get_style)
@@ -213,6 +251,8 @@ def main():
                 check_drinks(session)
             elif "--edge-only" in sys.argv:
                 check_edge(session, window_at, to_screen)
+            elif "--roam-only" in sys.argv:
+                check_drag(session, get_style)
             else:
                 check_motion(session)
         finally:

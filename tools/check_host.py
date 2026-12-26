@@ -12,7 +12,7 @@ import sys
 from time import monotonic, sleep
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QLabel
 
@@ -57,7 +57,9 @@ def host(pipe):
             action = "close"
         if action == "move":
             label.move(label.pos() + QPoint(64, 32))
-        elif action in ("front", "back"):
+        elif action in ("front", "back", "beside"):
+            if action == "beside":
+                second.move(area.topLeft() + QPoint(458, 194))
             second.show()
             # Reorder only these two handles. Keep position, size and focus.
             above, below = (other, hwnd) if action == "front" else (hwnd, other)
@@ -100,7 +102,7 @@ def check(screen, pipe, child):
     rng.random.return_value = .25
     r = Roamer(rng)
 
-    def frames(s):
+    def frames(s, *, include_background=True):
         return [w for w in visible_windows(s, include_background=True) if w.hwnd in (hwnd, other)]
 
     def attach():
@@ -141,6 +143,17 @@ def check(screen, pipe, child):
         check_fallback()
         pipe.send("restore")
         attach()
+        if area.width() >= 830 and area.height() >= 520:
+            pipe.send("beside")
+            wait_for(lambda: any(w.hwnd == other and w.rect.left() > area.left() + 410
+                                 for w in frames(screen)), "Second host did not move")
+            assert r.refresh(screen, table, 1.) and r.host == hwnd
+            assert r.jump(), "No native cross-window flight"
+            r.step(.12, QPointF(-1, -1))
+            assert r.flying and r.pose(1).airborne > 0
+            r.step(1.2, QPointF(-1, -1))
+            assert r.host == other and r.refresh(screen, table, 1.) and r.host == other
+            print("PASS: jumped to the visible background window and remained attached")
         pipe.send("close")
         child.join(3)
         if child.exitcode != 0:

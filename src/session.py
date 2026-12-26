@@ -17,6 +17,7 @@ from .windows import is_fullscreen
 
 
 CAPTION_SECONDS = 3
+TRIP_SECONDS = 30
 
 
 class Session(QObject):
@@ -41,7 +42,10 @@ class Session(QObject):
         self.roamer = Roamer()
         self.phase = "home"
         self.since = self.last = now
+        self.return_at = now
         self.last_host_check = self.last_screen_check = float("-inf")
+        self._drag_scene = None
+        self._last_aim = float("-inf")
         self.screen = None
         self.space = None
         self.manual_hide = self.full = self.passthrough = self.menu_open = False
@@ -49,9 +53,12 @@ class Session(QObject):
         self._caption_kind = ""
         self._caption_until = now
         self.opening = True
+        self.codex = self.link = None
         self.desk = Desk(assets, self.behavior, self.settings, clock=clock)
         self.desk.grab_clicked.connect(lambda pressed_at: self.action("grab", pressed_at))
         self.walker = Walker(assets)
+        self.walker.dragged.connect(self._drag)
+        self.walker.dropped.connect(self._drop)
         self.edge = EdgeHand(assets)
         self.surfaces = (self.desk, self.walker, self.edge)
         for window in self.surfaces:
@@ -67,8 +74,53 @@ class Session(QObject):
 
     def stop(self):
         self.timer.stop()
+        self.set_codex(False)
         for window in self.surfaces:
             window.hide()
+
+    @property
+    def can_show_codex(self):
+        return (self.codex is not None and self.can_leave and not self.opening
+                and not self.behavior.message and not self.desk.caption)
+
+    def set_codex(self, enabled, *, feed=None):
+        """Opt in for this run only. The ordinary edition starts without a feed."""
+        if enabled == (self.codex is not None):
+            return
+        if enabled:
+            from .codex_card import CodexCard
+            from .codex_link import CodexLink
+            self.codex = CodexCard(self.wall_clock())
+            self.link = CodexLink(self, feed=feed)
+            self.link.changed.connect(self._codex_update)
+            self.link.start()
+        else:
+            self.link.stop()
+            self.link.deleteLater()
+            self.link = self.codex = None
+        self.changed.emit()
+
+    def _codex_update(self, status, notice):
+        if self.codex:
+            self.codex.update(status, notice, self.clock(),
+                              react=self.can_show_codex and not self.desk.pressed)
+            self.changed.emit()
+
+    def _codex_action(self, key, now):
+        if not self.codex:
+            return
+        if key == "codex:refresh":
+            self.link.refresh_quota()
+        elif self.can_show_codex:
+            if key == "codex:react":
+                self.codex.react(now)
+            elif key == "codex:open":
+                self.codex.opened = True
+            elif key in ("codex:close", "cancel"):
+                self.codex.opened = False
+        self.idle.reset(now)
+        self.desk._hover("")
+        self.changed.emit()
 
     @property
     def hidden(self):
@@ -106,6 +158,11 @@ class Session(QObject):
 
     def _phase(self, phase, now):
         self.phase, self.since = phase, now
+        if phase == "away":
+            self.return_at = now + TRIP_SECONDS
+        else:
+            self.walker.cancel_press()
+            self._drag_scene = None
         if phase == "home":
             self.walker.hide()
             self.idle.returned(now)
@@ -131,7 +188,7 @@ class Session(QObject):
         if not kind:
             return
         if (not self._can_caption
-                or (kind in ("leave", "walk") and self.phase not in ("leaving", "away"))
+                or (kind in ("leave", "walk", "blocked") and self.phase not in ("leaving", "away"))
                 or (kind == "walk" and self.roamer.host is None)):
             self._caption("", now)
         elif now >= self._caption_until:
@@ -211,8 +268,22 @@ class Session(QObject):
         if self.hidden:
             return
         now = self.clock()
-        if key == "recall":
+        if key.startswith("codex:") or (key == "cancel" and self.codex and self.codex.opened):
+            self._codex_action(key, now)
+        elif key == "recall":
             self.recall()
+        elif key in ("jump", "reverse") and self.can_steer:
+            if not self.roamer.refresh(*self._path_args(), all_windows=True):
+                self._phase("home", now)
+            elif key == "jump" and not self.roamer.jump():
+                self._caption("blocked", now)
+            else:
+                if key == "reverse":
+                    self.roamer.reverse()
+                if self._caption_kind == "blocked":
+                    self._caption("", now)
+                self.return_at = now + TRIP_SECONDS
+                self.last = self.last_host_check = now
         elif self.phase == "home" and self.behavior.action(key, now, pressed_at=pressed_at):
             self.idle.reset(now)
             self.desk._hover("")
@@ -228,6 +299,49 @@ class Session(QObject):
 
     def _path_args(self):
         return self.screen, self.space.global_rect(TABLE), self.space.scale
+
+    @property
+    def can_steer(self):
+        return (self.phase == "away" and not self.roamer.flying and not self.walker.pressed
+                and not self.hidden and not self.passthrough and not self.settings.reduced)
+
+    def _drag(self):
+        w = self.walker
+        if self.phase != "away" or not w.dragging:
+            return
+        now = self.clock()
+        if (self._drag_scene is None or now - self._last_aim >= .06
+                or self._drag_scene.scale != self.space.scale):
+            self._drag_scene = self.roamer.scan(*self._path_args(), previous=self._drag_scene)
+            self._last_aim = now
+        scene = self._drag_scene
+        held, target = self.roamer.aim(scene, w.pressed[1], w.drag_position)
+        w.present(held.foot(scene.radius), scene.scale, w.pose)
+        if target:
+            w.guide.present(target.point, target.path.angle, scene.scale)
+        elif scene.table.contains(w.drag_position):
+            w.guide.present(scene.table.center(), 0, scene.scale, home=True)
+        else:
+            w.guide.hide()
+
+    def _drop(self, press, cursor):
+        if self.phase != "away" or self.hidden or self.passthrough:
+            return
+        # A window might have moved or closed since the last guide update.
+        scene = self.roamer.scan(*self._path_args(), previous=self._drag_scene)
+        self._drag_scene = None
+        held, target = self.roamer.aim(scene, press, cursor)
+        now = self.clock()
+        if scene.table.contains(cursor):
+            self._caption("recall", now)
+            self._phase("home" if self.settings.reduced else "bow", now)
+        elif not target:
+            self._phase("home", now)
+        else:
+            self.roamer.drop(scene, held, target, animate=not self.settings.reduced)
+            self.return_at = now + TRIP_SECONDS
+            self.last = self.last_host_check = now
+        self.refresh()
 
     def leave(self, route="auto"):
         if not self.can_leave or self.opening:
@@ -284,13 +398,18 @@ class Session(QObject):
                 and not effect.intersects(self.space.global_rect(TABLE)))
 
     def _travel(self, now, dt):
+        if self.phase == "away" and self.walker.dragging:
+            self._drag()
+            return
+        self._drag_scene = None
         # Freeze the last visible point before a disappearing host can cause
         # a route change on the very frame of the automatic recall.
-        if self.phase == "away" and now - self.since >= 30:
+        if (self.phase == "away" and now >= self.return_at
+                and not self.walker.pressed and not self.menu_open):
             self.recall(manual=False)
         # Poll moving window edges at about 30 Hz. Keep a clicked pose still
         # until release, even when another application comes to the front.
-        interval = .03 if self.roamer.host is not None else .15
+        interval = .03 if self.roamer.host is not None or self.roamer.flying else .15
         if (self.phase in ("leaving", "away") and not self.walker.pressed
                 and now - self.last_host_check >= interval):
             self.last_host_check = now
@@ -301,7 +420,9 @@ class Session(QObject):
             self._phase("away", now)
         if self.phase == "away":
             age = now - self.since
-            if age >= PEEK_SECONDS and not self.walker.pressed:
+            if self.settings.reduced:
+                age = .08
+            elif age >= PEEK_SECONDS and not self.walker.pressed and not self.menu_open:
                 self.roamer.step(min(dt, age - PEEK_SECONDS), QPointF(QCursor.pos()))
             self.walker.present(self.roamer.point, self.space.scale, self.roamer.pose(age))
         if self.phase == "puff":
@@ -329,6 +450,8 @@ class Session(QObject):
                 self.save()
         before = self.behavior.mode
         self.behavior.tick(now)
+        if self.codex and not self.can_show_codex:
+            self.codex.dismiss()
         buzz = self.behavior.buzz
         if self._saved_revision != buzz.revision:
             self.save()
@@ -358,11 +481,14 @@ class Session(QObject):
                 self.edge.hide()
             return
         self.edge.hide()
-        if not self.can_leave or self.menu_open or self.settings.reduced or self.desk.pressed:
+        if (not self.can_leave or self.menu_open or self.settings.reduced or self.desk.pressed
+                or (self.codex and (self.codex.opened or self.codex.line))):
             self.idle.reset(now)
         elif self.idle.due(now, self.settings.frequency / 100):
             self.leave()
         if self.phase != "home":
             self._travel(now, dt)
         self._tick_caption(now)
-        self.desk.present(self.space, now, self.phase, now - self.since)
+        card = self.codex if self.can_show_codex else None
+        self.desk.present(self.space, now, self.phase, now - self.since,
+                          codex=card, wall=self.wall_clock() if card else 0)

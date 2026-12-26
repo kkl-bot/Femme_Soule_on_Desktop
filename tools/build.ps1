@@ -1,7 +1,7 @@
-﻿param([string]$Python = 'python')
+﻿param([string]$Python = 'python', [switch]$Codex)
 
 $ErrorActionPreference = 'Stop'
-$name = '万魔殿'
+$name = if ($Codex) { '万魔殿-Codex' } else { '万魔殿' }
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.FullName
 $build = Join-Path $root 'build'
 $dist = Join-Path $root 'dist'
@@ -24,7 +24,9 @@ if ((Test-Path -LiteralPath $target) -and !(Test-Path -LiteralPath (Join-Path $t
 
 # Build into a fresh directory so that a failed build leaves the last one usable.
 New-Item -ItemType Directory -Path $stage | Out-Null
-& $Python -m PyInstaller --distpath $stage --workpath $build (Join-Path $PSScriptRoot 'shot.spec')
+$variant = @()
+if ($Codex) { $variant = @('--', '--codex') }
+& $Python -m PyInstaller --distpath $stage --workpath $build (Join-Path $PSScriptRoot 'shot.spec') @variant
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller exited with code $LASTEXITCODE" }
 
 $internal = Join-Path $ready '_internal'

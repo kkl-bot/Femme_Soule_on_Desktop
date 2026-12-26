@@ -11,8 +11,11 @@ from PySide6.QtGui import QFontDatabase, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from src.cards import Cards
+from src.codex_card import CodexCard, MOODS
+from src.codex_feed import Limit, Quota, Status
 from src.dialogue import OFFERS, REPLIES, STAMPS, VISIT
 from src.drinks import DRINK_LINES
+from src.layout import ORDER_SIDE
 from src.table import STAMP_INKS
 
 
@@ -65,6 +68,20 @@ class CopyLayoutTests(unittest.TestCase):
             self.assertEqual(text.replace("\n", ""), line)
             self.assertGreaterEqual(bounds.left(), -99)
             self.assertLess(bounds.right(), 84)
+
+    def test_codex_badge_reactions_and_both_quota_rows_fit(self):
+        wall = 1_790_000_000
+        quota = Quota((Limit(300, 95.5, wall+600), Limit(10080, 100., wall+7000)), wall)
+        for state in MOODS:
+            card = CodexCard(connected_at=wall-9000)
+            card.update(Status(state, "very-long-model-name-" * 4, "persistent",
+                               wall-8300, wall, quota), "", 0, react=True)
+            card.prepare(0, wall)
+            card.draw(self.ui, ORDER_SIDE)
+            card.opened = True
+            card.draw(self.ui, ORDER_SIDE)
+            card.react(1)
+            card.draw(self.ui, ORDER_SIDE)
 
     def test_offers_and_replies_clear_the_card_edges_and_stars(self):
         for level in OFFERS:

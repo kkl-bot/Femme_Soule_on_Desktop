@@ -9,6 +9,13 @@
 
 ## 版本更新
 
+### [v0.3.0 · 跨窗巡游与 Codex 联动](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/tag/v0.3.0)　2026-12-26
+
+先从托盘退出旧版，再运行上方的 Windows x64 安装包。无需卸载，原有酒桌设置和杯垫会保留。
+
+- **离桌巡游**　右键选择「离桌巡游 → 沿窗口边缘走」。按住她拖到另一扇窗，金线会提示落点。她也能自己转角、跳窗，跟着移动或缩放的窗口走。
+- **[Codex 联动版](#codex-联动版)**　安装后从开始菜单打开「万魔殿 - Codex 联动」。点留声机上方的状态牌查看任务、模型、思考模式和额度。普通入口「万魔殿」默认关闭联动。
+
 ### [v0.2.1 · 项目名称修改、文本润色与抛硬币小游戏细化](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/tag/v0.2.1)　2026-12-16
 
 - **项目更名**　「留一杯」更名为「万魔殿」。开始菜单和程序文件使用新名称，托盘退出项改为「离开万魔殿」。原有设置、微醺值和待领取的杯垫会保留。
@@ -45,10 +52,30 @@
 | 点一杯 | 点铃铛、上半身或桌上沙漏。在「常点」「试手气」「特调」之间切换。按 `Esc` 或 8 秒不选会收起酒单。 |
 | 猜一杯 | 点桌上的酒杯。记住点数，洗杯后 15 秒内选一杯，点数低的赢。 |
 | 藏到屏幕边缘 | 右键选「隐藏酒桌」，或左键点托盘酒杯。点边缘的手、袖子或空中的小杯即可回来。 |
-| 出去逛逛 | 右键打开「离桌巡游」，选「沿窗口边缘走」或「去屏幕下沿」。点她、点空桌的杯子或选「叫她回来」都能召回。 |
+| 出去逛逛 | 右键打开「离桌巡游」，选「沿窗口边缘走」或「去屏幕下沿」。巡游时轻点她召回，按住拖动可以换位置。 |
+| 换个窗框 | 巡游时右键选「跳到另一扇窗」或「掉头走」。也可以把她拖到另一扇窗上，金线会标出落点。 |
 | 调整大小 | 右键进入「整体大小」，在 75% 到 150% 之间按 5% 调节。酒桌位置固定，不支持拖动。 |
 
 **找不到她了？** 展开任务栏的隐藏图标，左键点小酒杯。开启「整只穿透」后也能这样恢复交互。再运行一次程序会唤回已有实例。全屏应用在前台时，酒桌会自动避让。
+
+### Codex 联动版
+
+安装包提供两个入口。**万魔殿 - Codex 联动** 使用 `万魔殿.exe --codex` 启动。普通入口默认关闭联动，可在右键菜单里选择「Codex 联动 → 本次启用联动」。两个入口共享原有酒桌设置，联动开关只管这次运行。已打开普通版时，启动联动入口会唤回酒桌并打开联动。
+
+点留声机上方的 **Codex 状态牌**，可以看当前任务状态、本轮时长、模型、思考模式、各周期剩余额度及重置时间。右键的 Codex 子菜单也能查看。面板上的时间以本机时区显示。只返回一个周期时只画一条额度条，过了重置时间会显示「待更新」。
+
+| 她在做什么 | 可以怎么互动 |
+| --- | --- |
+| 思考、执行命令、改文件、查资料、写回复 | 她会换表情。试试「给点灵感」「递支笔」或「给她打气」。 |
+| 等待输入或审批 | 收到明确的等待事件后，她会提醒你去 Codex 看看。点「陪她等」只会让她在桌边等你。 |
+| 本轮完成 | 她会举杯。点「碰个杯」可再庆祝一次，不会增加微醺值。 |
+| 中断或出错 | 她会换个表情。点「安慰她」可以听到回应。 |
+
+桌边互动不向 Codex 发送指令，不会代替你审批、重试或取消任务。点单、猜杯、陪坐、巡游和全屏避让优先，期间仍可从托盘查看状态。打开状态牌会暂停自动离桌，收起后恢复正常待机。
+
+**数据来源和限制**　联动版约每秒检查一次本机 `CODEX_HOME`（默认 `%USERPROFILE%\.codex`）下的会话索引和 `sessions` 中的记录。优先跟随最近有活动的用户任务，过滤后台审批和子代理。多个任务并行时，显示的任务可能与当前打开的标签页不同。阶段来自最近写入的事件，完成表示这一轮结束。若五分钟没有新任务事件会显示「暂无更新」。只有云端记录、尚未生成本地记录或客户端记录格式不同，都可能导致部分信息缺失。
+
+**额度刷新**　默认展示本机最近收到的额度快照和时间。点「联网刷新」才会调用已安装并登录的 Codex CLI，通过 [Codex App Server](https://developers.openai.com/codex/app-server/) 的 `account/rateLimits/read` 查询当前账号。查询失败会保留原来的快照和时间。没有 CLI 或网络时，巡游、桌边互动和本机状态读取仍可使用。
 
 ### 她记得上次那一杯
 
@@ -98,15 +125,19 @@
 ### 隐藏在屏幕边缘&区区形态
 
 - 「隐藏位置」可选四条屏幕边缘。挥手 `Standby_C05` 和抛杯 `Standby_C06` 专用于隐藏状态，每 2 分钟交替。隐藏期间陪坐继续计时。
-- 选「沿窗口边缘走」时，她会跟随主屏上最靠前的普通窗口，从上、右、下、左四边中选一条往返。平时在外侧走，贴屏或外侧放不下时翻到同一条边的内侧，身影底边始终贴着窗框。窗口切换时跟随新的最前窗口，找不到可走的窗口边缘时暂走屏幕下沿。
+- 选「沿窗口边缘走」时，她优先从主屏最靠前的普通窗口出发。她会绕过拐角、跳过短缺口，偶尔跃到另一扇露出窗框的窗口。外侧空间不足时会试试内侧。窗口移动或缩放时她会跟着走，没地方落脚就退到屏幕下沿。
+- **按住拖动**　把她举起来，朝金线标出的位置松手。可放在窗框四边或屏幕下沿，放在空白处时优先落到下方可站的边。松手前按右键可取消。只有离桌后的她可以拖动，酒桌仍固定在右下角。
+- **换窗与回桌**　巡游时右键可选「跳到另一扇窗」或「掉头走」。跳跃会避开酒桌和无关的置顶窗口。轻点她、把她放回酒桌、点空桌的杯子或选「叫她回来」都能召回。拖动中不会超时，放好或手动换窗、掉头后可再逛 30 秒。
 - 连续待机 3 分钟后，每分钟有 20% 的机会自动巡游。可调至 10% 或关闭。巡游约 30 秒后回桌，冷却 10 分钟。
-- 「减弱动态」会让角色保持静帧并关闭自动巡游。「打烊」会收进托盘，左键点托盘酒杯即可重新开门。
+- 「减弱动态」会让角色保持静帧并关闭自动巡游。仍可手动离桌和拖放，省略走动和跳跃。「打烊」会收进托盘，左键点托盘酒杯即可重新开门。
 
 ## 本地数据与隐私
 
 偏好、微醺值、计时起点和一张待返还的杯垫保存在 `%LOCALAPPDATA%\LiuYiBei\settings.json`。确认打烊后才保存杯垫，下次开门展示一次。关闭「记住杯垫」会清空记录。未完成的猜杯和陪坐计时不会跨进程保存。卸载会保留这个设置文件。
 
 巡游只检查窗口的位置、尺寸、类别、遮挡和显示状态。程序不读取其他窗口的标题或内容。快捷键只在自身窗口内生效。
+
+联动关闭时不读取 Codex 会话。开启后，本地解析器只提取展示所需的任务事件、模型、思考模式、时间和额度信息。它不保存对话正文、代码或命令输出，不直接读取登录凭据，不改动 Codex 设置，也不会把任务信息发到外部服务。
 
 ## 从源码开发
 
@@ -140,6 +171,7 @@ $py = ".\.venv\Scripts\python.exe"
 
 ```powershell
 & $py -m src.main
+& $py -m src.main --codex
 & $py -m unittest discover -s tests -v
 ```
 
@@ -151,21 +183,25 @@ $py = ".\.venv\Scripts\python.exe"
 | [main.py](src/main.py)、[session.py](src/session.py)、[tray.py](src/tray.py) | 启动、单实例、窗口切换与托盘 |
 | [scene.py](src/scene.py)、[table.py](src/table.py)、[layout.py](src/layout.py)、[cards.py](src/cards.py)、[assets.py](src/assets.py) | 酒桌和界面绘制、点击区域、缩放与 GIF 解码 |
 | [dialogue.py](src/dialogue.py)、[behavior.py](src/behavior.py)、[drinks.py](src/drinks.py)、[buzz.py](src/buzz.py)、[round.py](src/round.py) | 角色对白、待机、点单、微醺与猜杯 |
-| [roam.py](src/roam.py)、[windows.py](src/windows.py) | 巡游路径、窗口跟随和回退 |
+| [roam.py](src/roam.py)、[navigation.py](src/navigation.py)、[windows.py](src/windows.py) | 窗框可见区间、拖放落点、跨窗轨迹、窗口跟随和回退 |
+| [codex_feed.py](src/codex_feed.py)、[codex_link.py](src/codex_link.py)、[codex_card.py](src/codex_card.py) | 可选的 Codex 本地会话读取、手动额度查询、状态牌与表情互动 |
 | [tests/](tests/)、[tools/](tools/) | 自动化测试、预览、原生窗口验证与打包 |
 
-在未锁屏、无遮挡的 Windows 桌面运行 `tools/check_desktop.py` 和 `tools/check_host.py` 可检查原生窗口与鼠标命中。前者支持 `--surfaces-only`、`--motion-only`、`--edge-only` 和 `--drinks-only`。安装构建依赖后，`tools/preview.py` 和 `tools/preview_motion.py` 可在本地生成预览，输出目录不会提交到 Git。
+在未锁屏、无遮挡的 Windows 桌面运行 `tools/check_desktop.py` 和 `tools/check_host.py` 可检查原生窗口与鼠标命中。前者支持 `--surfaces-only`、`--motion-only`、`--roam-only`、`--edge-only` 和 `--drinks-only`。安装构建依赖后，`tools/preview.py` 和 `tools/preview_motion.py` 可在本地生成预览，输出目录不会提交到 Git。
 
-运行 `python tools/preview_motion.py --coin-only` 可预览玛门君度的两种猜测结果。使用 `--window-only` 可在模拟窗口上预览四条边的内外侧巡游。使用 `--table-only` 可生成动态酒桌预览。仅预览中的陪坐缩短到 6 秒，正式计时保持 25 分钟。
+运行 `python tools/preview_motion.py --coin-only` 可预览玛门君度的两种猜测结果。使用 `--window-only` 可在模拟窗口上预览四条边的内外侧巡游，`--roam-only` 可预览拖放、转角和跨窗。使用 `--table-only` 可生成动态酒桌预览。仅预览中的陪坐缩短到 6 秒，正式计时保持 25 分钟。
+
+使用 `python tools/preview_motion.py --codex-only` 生成联动演示。预览和测试使用模拟任务与额度，无需登录。运行源码时也可以直接双击 `万魔殿-Codex.pyw`。
 
 先退出正在运行的目录版。安装 [NSIS 3](https://nsis.sourceforge.io/Download) 并将 `makensis.exe` 所在目录加入 PATH，或给安装包脚本传入 `-MakeNSIS` 路径。
 
 ```powershell
 & $py -m pip install -r requirements-build.txt
 pwsh -NoProfile -File .\tools\build.ps1 -Python $py
-pwsh -NoProfile -File .\tools\installer.ps1 -Version 0.2.1
+pwsh -NoProfile -File .\tools\build.ps1 -Python $py -Codex
+pwsh -NoProfile -File .\tools\installer.ps1 -Version 0.3.0
 ```
 
-[PyInstaller 配置](tools/shot.spec) 只收集运行所需的动画和图片，封装成 Qt 资源包。目录版位于 `dist\万魔殿\`，可用 `万魔殿.exe --check` 检查动画解码和托盘启动。面向用户的安装程序输出到 `dist\Femme-Soule-Desktop-Setup-x64.exe`。发布时只将安装程序附到 GitHub Release，`assets/`、`reference/`、`output/`、`build/` 和 `dist/` 均留在本地。
+[PyInstaller 配置](tools/shot.spec) 只收集运行所需的动画和图片，封装成 Qt 资源包。普通版位于 `dist\万魔殿\`，联动版位于 `dist\万魔殿-Codex\`。移动时请保留各自的 `_internal` 目录。两版均可加 `--check` 检查动画解码和托盘启动。联动版自检还会用隔离目录测试会话读取和状态牌，不访问真实会话或联网。普通版安装程序输出到 `dist\Femme-Soule-Desktop-Setup-x64.exe`。发布时只将安装程序附到 GitHub Release，`assets/`、`reference/`、`output/`、`build/` 和 `dist/` 均留在本地。
 
 </details>

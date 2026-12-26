@@ -1,6 +1,6 @@
 """Idle rolls, safe contact paths, and motion in global Qt logical pixels."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import cos, tau
 from random import Random
 from time import monotonic
@@ -8,11 +8,11 @@ from time import monotonic
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QScreen, QTransform
 
-from .layout import SMOKE
+from .navigation import Body, Jump, Landing, Path, RouteMap, distance, intervals
 from .windows import Window, visible_windows
 
 PEEK_SECONDS = .25
-EDGE_ANGLES = {"top": 0, "right": 90, "bottom": 180, "left": 270}
+SPEED = 48.
 
 
 @dataclass(frozen=True)
@@ -20,7 +20,8 @@ class Pose:
     sample: float
     dip: float
     facing_right: bool
-    angle: int = 0
+    angle: float = 0
+    airborne: float = 0.
 
 
 class RoamClock:
@@ -46,159 +47,245 @@ class RoamClock:
         return probability > 0 and self._rng.random() < probability
 
 
-@dataclass(frozen=True)
-class Path:
-    """Contact interval in coordinates rotated so the selected edge is on top."""
-    left: float
-    right: float
-    y: float
-    host: int | None
-    side: str = "top"
-    inside: bool = False
-
-    @property
-    def angle(self) -> int:
-        return (EDGE_ANGLES[self.side] + (180 if self.inside else 0)) % 360
-
-    def point(self, fraction: float) -> QPointF:
-        contact = QPointF(self.left + fraction * (self.right - self.left), self.y)
-        return QTransform().rotate(EDGE_ANGLES[self.side]).map(contact)
-
-
 def safe_path(
     work: QRectF, table: QRectF, scale: float, obstacles: list[QRectF],
     window: Window | None = None, side: str = "top",
 ) -> Path | None:
-    """Longest connected interval fitting the entire 144 × 144 recall effect."""
-    # Rotate the desktop, never the contact line within the host. In this
-    # frame every outside route extends up, every inside route extends down.
-    local = QTransform().rotate(-EDGE_ANGLES[side])
-    work = local.mapRect(work)
-    host = local.mapRect(window.rect) if window else work
-    y = host.top() if window else work.bottom()
-    span = work.intersected(host) if window else work
-    if span.isEmpty() or y < work.top():
-        return None  # A clipped host must not acquire a fictitious screen edge.
-    width, height = SMOKE.width() * scale, SMOKE.height() * scale
-    inside = y - height < work.top()
-    if inside and (not window or y + height > span.bottom()):
-        return None
-    left, right = span.left(), span.right()
-
-    # Include the first row of the host even when standing outside it.
-    top = y if inside else y - height
-    bottom = y + height if inside else y + (1 if window else 0)
-    blocked = sorted(
-        (rect.left(), rect.right()) for rect in map(local.mapRect, [table, *obstacles])
-        if not rect.isEmpty() and rect.top() < bottom and rect.bottom() > top
-        and rect.right() > left and rect.left() < right
-    )
-    best = None
-    for start, end in [*blocked, (right, right)]:
-        length = start - left - width
-        if length >= 48 and (best is None or length > best.right - best.left):
-            best = Path(left + width / 2, start - width / 2, y,
-                        window.hwnd if window else None, side, inside)
-        left = max(left, end)
-    return best
+    """Longest usable stretch, for single-edge callers."""
+    paths = intervals(work, table, scale, obstacles, window, side)
+    return max(paths, key=lambda p: p.length, default=None)
 
 
 def routes(work: QRectF, table: QRectF, scale: float,
            windows: list[Window]) -> tuple[list[Path], Path | None]:
-    """Choose the frontmost ordinary window before testing any of its edges."""
-    edges = []
-    for i, window in enumerate(windows):
-        if window.candidate:
-            above = [w.rect for w in windows[:i]]
-            for side in EDGE_ANGLES:
-                path = safe_path(work, table, scale, above, window, side)
-                if path:
-                    edges.append(path)
-            break
-    # Ordinary applications are below the pet. Other topmost windows may cover it.
-    bottom = safe_path(work, table, scale, [w.rect for w in windows if w.topmost])
-    return edges, bottom
+    return RouteMap(work, table, scale, windows).entry()
 
 
 class Roamer:
-    """Rebuild paths on geometry changes while retaining direction and progress."""
+    """Walk ledges, follow moving frames and revalidate jumps on desktop changes."""
 
     def __init__(self, rng: Random | None = None):
         self._rng = rng or Random()
-        self._path: Path | None = None
+        self._map: RouteMap | None = None
+        self._at: Landing | None = None
+        self._jump: Jump | None = None
         self._follow_window = False
-        self._scale = 1.0
-        self._phase = 0.0
-        self._stride = 0.0
+        self._recent: list[tuple[int, str]] = []
+        self._stride = self._elapsed = self._walking = self._settle = 0.
+        self._until_jump = 0.
 
     @property
     def host(self) -> int | None:
-        return self._path.host if self._path else None
+        return self._at.path.host if self._at else None
+
+    @property
+    def flying(self) -> bool:
+        return self._jump is not None
+
+    @property
+    def body(self) -> Body:
+        if self._jump:
+            return self._jump.at(self._elapsed / self._jump.duration)
+        return self._at.body(self._map.radius)
 
     @property
     def point(self) -> QPointF:
-        path = self._path
-        if path is None:
-            return QPointF()
-        fraction = 1 - abs(1 - self._phase)
-        return path.point(fraction)
+        if self._jump:
+            return self.body.foot(self._map.radius)
+        return self._at.point if self._at else QPointF()
 
     def pose(self, age: float) -> Pose:
-        """Play the entrance once, then breathe using C01's three distinct drawings."""
-        angle = self._path.angle if self._path else 0
-        # Turning inward reverses the drawing's local x axis, not the walk.
-        right = self._phase < 1
-        if self._path and self._path.inside:
-            right = not right
+        """Use the three C01 drawings for breathing, takeoff and landing."""
+        if self._jump:
+            t = self._elapsed / self._jump.duration
+            lift = 4 * t * (1 - t)
+            facing = self._at if t < .5 else self._jump.target
+            right = facing.forward != facing.path.inside
+            return Pose(.17 if lift > .65 else .08, 0, right, self.body.angle, lift)
+        angle = self._at.path.angle if self._at else 0
+        right = self._at.forward != self._at.path.inside if self._at else True
         if age < PEEK_SECONDS:
             return Pose(age, 0, right, angle)
-        # Adjacent pairs of native frames are identical. Walk back through
-        # the middle drawing instead of snapping from the last to the first.
         cycle = ((age - PEEK_SECONDS + 1e-9) / .64) % 1
         sample = (.08, 0, .08, .17)[int(cycle * 4)]
-        # Only dip behind the edge. Never raise the cut line into the air.
         dip = (.20 + 1.2 * self._stride) * (1 - cos(tau * cycle))
+        if self._settle > 0:
+            dip += 3.5 * (1 - cos(tau * self._settle / .20))
         return Pose(sample, dip, right, angle)
+
+    def scan(self, screen: QScreen, table: QRectF, scale: float, *,
+             all_windows=True, previous: RouteMap | None = None) -> RouteMap:
+        """A stationary desktop needs no geometry work on subsequent polls."""
+        windows = visible_windows(screen, include_background=all_windows)
+        work = QRectF(screen.availableGeometry())
+        old = previous or self._map
+        if (old and old.windows == windows and old.work == work
+                and old.table == table and old.scale == scale):
+            return old
+        return RouteMap(work, table, scale, windows)
 
     def start(self, screen: QScreen, table: QRectF, scale: float, route: str = "auto") -> bool:
         if route not in ("auto", "window", "screen"):
             raise ValueError(f"Unknown edge route: {route}")
-        self._scale = scale
-        edges, bottom = routes(QRectF(screen.availableGeometry()), table, scale, visible_windows(screen))
+        self._map = self.scan(screen, table, scale, all_windows=route != "screen")
+        edges, bottom = self._map.entry()
         self._follow_window = route == "window" or (
-            route == "auto" and (bottom is None or self._rng.random() < 0.5)
+            route == "auto" and (bottom is None or self._rng.random() < .5)
         )
-        self._path = self._rng.choice(edges) if self._follow_window and edges else bottom
-        self._phase = self._rng.random() * 2
-        self._stride = 0.0
-        return self._path is not None
+        # A tiny dialog at the front must not hide a usable background host.
+        edges = edges or self._map.edges
+        path = self._rng.choice(edges) if self._follow_window and edges else bottom
+        phase = self._rng.random() * 2
+        self._at = Landing(path, 1 - abs(1 - phase), phase < 1) if path else None
+        self._jump = None
+        self._recent.clear()
+        self._stride = self._elapsed = self._walking = self._settle = 0.
+        self._until_jump = 4.5
+        return self._at is not None
 
-    def refresh(self, screen: QScreen, table: QRectF, scale: float) -> bool:
-        if self._path is None:
+    def _land(self, target: Landing, *, bounce=True):
+        if self.host is not None:
+            self._recent.append((self.host, self._at.path.side))
+            self._recent = self._recent[-4:]
+        if self.host != target.path.host:
+            self._until_jump = 7.
+        self._at, self._jump = target, None
+        self._walking = self._stride = self._elapsed = 0.
+        self._settle = .20 if bounce else 0.
+
+    def _retarget(self, new: RouteMap) -> bool:
+        """Keep a valid flight, or bend the remaining arc to a moving landing."""
+        jump = self._jump
+        target = new.reattach(jump.target, self._map)
+        if not target:
             return False
-        self._scale = scale
-        edges, bottom = routes(QRectF(screen.availableGeometry()), table, scale, visible_windows(screen))
-        if self._follow_window and edges:
-            side = self._path.side if self.host is not None else None
-            same = next((p for p in edges if p.side == side), None)
-            self._path = same or self._rng.choice(edges)
+        if (target == jump.target and new.work == self._map.work and new.scale == self._map.scale
+                and new.table == self._map.table
+                and [w for w in new.windows if w.topmost] == [w for w in self._map.windows if w.topmost]):
+            return True
+        end = target.body(new.radius)
+        if distance(self.body.center, end.center) < 2 and (self.body.angle - end.angle) % 360 == 0:
+            self._land(target)
+            return True
+        adjusted = new.flight(self.body, target, self.host, drop=True)
+        if not adjusted:
+            return False
+        self._jump = replace(adjusted, duration=jump.duration - self._elapsed)
+        self._elapsed = 0.
+        return True
+
+    def refresh(self, screen: QScreen, table: QRectF, scale: float, *, all_windows=False) -> bool:
+        if self._at is None:
+            return False
+        new = self.scan(screen, table, scale, all_windows=all_windows or self._follow_window)
+        if new is self._map:
+            return True
+        if self._jump and self._retarget(new):
+            self._map = new
+            return True
+
+        # Changing foreground applications still follows the newly active frame.
+        # A deliberate landing on a background window survives ordinary polling.
+        entry, _ = new.entry()
+        if self._follow_window and new.edges:
+            choices = [p for p in new.edges if p.host == self.host]
+            if not choices or (new.front != self._map.front and entry):
+                choices = entry or new.edges
         else:
-            self._path = bottom
-        return self._path is not None
+            choices = new.floor
+        same = new.reattach(self._at, self._map)
+        point = self.point
+        interrupted = self.body if self._jump else None
+        self._map, self._jump = new, None
+        if not choices:
+            self._at = None
+            return False
+        if not same or same.path not in choices:
+            preferred = [p for p in choices if p.side == self._at.path.side] or choices
+            path = min(preferred, key=lambda p: distance(point, p.point(p.project(point))))
+            same = Landing.near(path, point)
+        if interrupted:
+            self._jump = new.flight(interrupted, same, self.host, drop=True)
+            self._elapsed = 0.
+            if self._jump:
+                return True
+        if self.host != same.path.host or self._at.path.side != same.path.side:
+            self._land(same, bounce=False)
+        else:
+            self._at = same
+        return True
+
+    def aim(self, scene: RouteMap, press: QPointF, cursor: QPointF) -> tuple[Body, Landing | None]:
+        """Translate by the mouse delta, preserving the pixel under the pointer."""
+        body = self.body
+        held = Body(body.center + cursor - press, body.angle).clamped(scene.work, scene.radius)
+        return held, scene.drop_target(cursor, held)
+
+    def drop(self, scene: RouteMap, held: Body, target: Landing, *, animate=True):
+        self._map = scene
+        self._follow_window = target.path.host is not None
+        self._jump = scene.flight(held, target, self.host, drop=True) if animate else None
+        self._until_jump = 7.
+        self._elapsed = 0.
+        if not self._jump:
+            self._land(target, bounce=animate)
+
+    def jump(self, *, manual=True) -> bool:
+        if not self._at or self._jump:
+            return False
+        jump = self._map.jump_to_window(self._at, self._recent, manual=manual)
+        if not jump:
+            return False
+        self._follow_window = True
+        self._jump, self._elapsed = jump, 0.
+        return True
+
+    def reverse(self):
+        if self._at and not self._jump:
+            self._at = replace(self._at, forward=not self._at.forward)
+            self._walking = 0.
+            self._until_jump = max(self._until_jump, 4.5)
+
+    def _advance(self, dt: float):
+        at = self._at
+        # Give a long maximized edge a chance to reach a corner in this trip.
+        speed = max(SPEED, min(100., at.path.length / 10)) if self.host is not None else SPEED
+        delta = dt * speed / at.path.length
+        t = at.fraction + (delta if at.forward else -delta)
+        self._walking += dt
+        self._until_jump -= dt
+        # Never launch from stale geometry after a long blockage or sleep.
+        if self.host is not None and dt <= .5:
+            if self._until_jump <= 0:
+                self._until_jump = 2.5
+                if self.jump(manual=False):
+                    return
+            if not 0 < t < 1 and self._walking >= .5:
+                self._at = Landing(at.path, 1. if at.forward else 0., at.forward)
+                if self._until_jump <= 3 and self.jump(manual=False):
+                    return
+                self._jump = self._map.turn(self._at)
+                if self._jump:
+                    self._elapsed = 0.
+                    return
+        # Reflection also handles several traversals in a single long frame.
+        phase = (t if at.forward else 2 - t) % 2
+        self._at = Landing(at.path, 1 - abs(1 - phase), phase < 1)
 
     def step(self, dt: float, cursor: QPointF) -> QPointF:
-        p = self.point
-        if self._path is None:
-            return p
-        # C01's visible 123.5 × 93.5 area plus a small hover margin.
-        local = QTransform().rotate(-self._path.angle).map((cursor - p) / self._scale)
+        if not self._at or dt <= 0:
+            return self.point
+        if self._jump:
+            self._elapsed += dt
+            if self._elapsed >= self._jump.duration:
+                self._land(self._jump.target)
+            return self.point
+        self._settle = max(0., self._settle - dt)
+        # Hover pauses the walk but lets the peek keep breathing.
+        local = QTransform().rotate(-self._at.path.angle).map((cursor - self.point) / self._map.scale)
         paused = abs(local.x()) <= 74 and -106 <= local.y() <= 12
-        # Stop immediately for the pointer but ease down to a small idle breath.
-        step = max(dt, 0) / .24
+        step = dt / .24
         self._stride = max(0, self._stride - step) if paused else min(1, self._stride + step)
-        if paused:
-            return p
-        # A triangular wave reflects even a long frame across multiple endpoints.
-        length = self._path.right - self._path.left
-        self._phase = (self._phase + max(dt, 0) * 48 / length) % 2
+        if not paused:
+            self._advance(dt)
         return self.point

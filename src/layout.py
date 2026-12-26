@@ -14,7 +14,7 @@ ORDER_SIDE = QRectF(-360, -328, 264, 244)
 ORDER_ABOVE = QRectF(-132, -439, 264, 244)
 
 
-def oriented_smoke(angle: int) -> QRectF:
+def oriented_smoke(angle: float) -> QRectF:
     """Walker bounds relative to the midpoint of its contact with the edge."""
     return QTransform().rotate(angle).mapRect(SMOKE)
 
