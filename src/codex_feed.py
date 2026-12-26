@@ -31,6 +31,23 @@ ITEMS = {
 }
 
 
+def _windows_path(value: str) -> str:
+    """Use the same spelling for extended and ordinary drive or UNC paths."""
+    if value.startswith("\\\\?\\"):
+        if value[4:8].upper() == "UNC\\":
+            return "\\\\" + value[8:]
+        if re.match(r"[A-Za-z]:\\", value[4:]):
+            return value[4:]
+    return value
+
+
+def _codex_path(value) -> Path:
+    # Path.resolve() on Windows preserves an explicit \\?\ prefix. pathlib
+    # then treats it as a different drive when checking is_relative_to().
+    path = Path(value)
+    return Path(_windows_path(str(path))) if os.name == "nt" else path
+
+
 def number(value):
     if type(value) in (int, float) and -1e14 < value < 1e14 and isfinite(value):
         return value
@@ -248,7 +265,7 @@ class SessionTail:
 class CodexFeed:
     """Track recent user conversations, never approval reviewers or sub-agents."""
     def __init__(self, home=None):
-        self.home = Path(home or os.getenv("CODEX_HOME") or Path.home() / ".codex").expanduser()
+        self.home = _codex_path(home or os.getenv("CODEX_HOME") or Path.home() / ".codex").expanduser()
         self.sessions = (self.home / "sessions").resolve()
         self._tails = {}
 
@@ -264,7 +281,7 @@ class CodexFeed:
                         WHERE archived=0 AND (thread_source IS NULL OR thread_source='user')
                         ORDER BY updated_at DESC LIMIT 6
                     """).fetchall()
-                paths = [(Path(p).resolve(), m, e) for p, m, e in rows if isinstance(p, str) and p]
+                paths = [(_codex_path(p).resolve(), m, e) for p, m, e in rows if isinstance(p, str) and p]
                 valid = [(p, m, e) for p, m, e in paths if p.is_relative_to(self.sessions)
                          and p.match("rollout-*.jsonl") and p.is_file()]
                 # An empty result can mean every thread has been archived.

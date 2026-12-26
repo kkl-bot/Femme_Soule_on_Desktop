@@ -9,6 +9,12 @@
 
 ## 版本更新
 
+### [v0.3.1 · 修复 Codex 状态牌一直显示「等任务」](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/tag/v0.3.1)　2026-12-26
+
+部分 Windows 会话在索引中使用带 `\\?\` 前缀的路径，导致桌宠跳过活跃任务、显示旧会话。现在能识别同一目录的两种路径写法，继续跟随任务并更新模型、思考模式和额度。日志仍须位于本机 Codex 的 `sessions` 目录内。
+
+**更新时请先从托盘选择「离开万魔殿」**，再安装新版或重新运行源码。直接双击联动入口只会唤回已在运行的旧进程。安装完成后，打开「万魔殿 - Codex 联动」即可。
+
 ### [v0.3.0 · 跨窗巡游与 Codex 联动](https://github.com/kkl-bot/Femme_Soule_on_Desktop/releases/tag/v0.3.0)　2026-12-26
 
 先从托盘退出旧版，再运行上方的 Windows x64 安装包。无需卸载，原有酒桌设置和杯垫会保留。
@@ -199,7 +205,7 @@ $py = ".\.venv\Scripts\python.exe"
 & $py -m pip install -r requirements-build.txt
 pwsh -NoProfile -File .\tools\build.ps1 -Python $py
 pwsh -NoProfile -File .\tools\build.ps1 -Python $py -Codex
-pwsh -NoProfile -File .\tools\installer.ps1 -Version 0.3.0
+pwsh -NoProfile -File .\tools\installer.ps1 -Version 0.3.1
 ```
 
 [PyInstaller 配置](tools/shot.spec) 只收集运行所需的动画和图片，封装成 Qt 资源包。普通版位于 `dist\万魔殿\`，联动版位于 `dist\万魔殿-Codex\`。移动时请保留各自的 `_internal` 目录。两版均可加 `--check` 检查动画解码和托盘启动。联动版自检还会用隔离目录测试会话读取和状态牌，不访问真实会话或联网。普通版安装程序输出到 `dist\Femme-Soule-Desktop-Setup-x64.exe`。发布时只将安装程序附到 GitHub Release，`assets/`、`reference/`、`output/`、`build/` 和 `dist/` 均留在本地。

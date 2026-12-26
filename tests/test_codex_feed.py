@@ -2,12 +2,13 @@
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sqlite3
 import unittest
 from uuid import uuid4
 
-from src.codex_feed import CodexFeed, Limit, SessionTail, Status, read_quota
+from src.codex_feed import CodexFeed, Limit, SessionTail, Status, _windows_path, read_quota
 
 
 NOW = 1_790_000_000
@@ -20,6 +21,15 @@ def record(kind, payload, when=NOW):
 
 def event(tag, when=NOW, **fields):
     return record("event_msg", {"type": tag, **fields}, when)
+
+
+class WindowsPathTests(unittest.TestCase):
+    def test_extended_drive_and_unc_only(self):
+        self.assertEqual(_windows_path(r"\\?\C:\用户\会话"), r"C:\用户\会话")
+        self.assertEqual(_windows_path(r"\\?\unc\host\share\logs"), r"\\host\share\logs")
+        for path in (r"\\host\share\logs", r"\\?\GLOBALROOT\Device", r"\\.\C:\logs",
+                     r"\\?\C:relative", r"\\?\Volume{abc}\logs", r"C:\logs"):
+            self.assertEqual(_windows_path(path), path)
 
 
 class LimitsTests(unittest.TestCase):
@@ -143,6 +153,40 @@ class LocalFeedTests(unittest.TestCase):
         self.assertEqual((s.model, s.effort, s.state), ("model1", "high", "checking"))
         self.append(result, event("task_complete", NOW+5))
         self.assertEqual(self.feed.poll(NOW+5).state, "done")
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
+    def test_index_accepts_mixed_windows_prefixes_and_keeps_the_active_tail(self):
+        # A resumed desktop thread may have a verbatim SQLite path even when
+        # CODEX_HOME and older threads use ordinary drive paths.
+        prefix = "\\\\?\\"
+        self.append(event("task_started"), event("exec_command_begin", NOW+1))
+        old = self.folder / "rollout-old.jsonl"
+        old.write_bytes(event("task_complete", NOW-7200))
+        outside = self.root / "sessions-other" / "rollout-elsewhere.jsonl"
+        outside.parent.mkdir()
+        outside.write_bytes(event("turn_started", NOW+5))
+        db = sqlite3.connect(self.root / "state_5.sqlite")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE threads(rollout_path,model,reasoning_effort,archived,thread_source,updated_at)")
+        db.executemany("INSERT INTO threads VALUES (?,?,?,?,?,?)", [
+            (str(old), "old", "low", 0, "user", NOW-7200),
+            (prefix+str(self.file), "current", "high", 0, "user", NOW),
+            (prefix+str(outside), "outside", "low", 0, "user", NOW+5),
+            (prefix+str(self.root / "sessions" / ".." / "sessions-other" / outside.name),
+             "escaped", "low", 0, "user", NOW+5),
+        ])
+        db.commit()
+        s = self.feed.poll(NOW+6)
+        self.assertEqual((s.state, s.model, s.effort), ("running", "current", "high"))
+        self.assertEqual(set(self.feed._tails), {self.file.resolve(), old.resolve()})
+        tail = self.feed._tails[self.file.resolve()]
+        db.execute("UPDATE threads SET rollout_path=? WHERE model='current'", (str(self.file),))
+        db.commit()
+        self.append(event("patch_apply_begin", NOW+7))
+        self.assertEqual(self.feed.poll(NOW+8).state, "editing")
+        self.assertIs(self.feed._tails[self.file.resolve()], tail)
+        other = CodexFeed(prefix+str(self.root))
+        self.assertEqual(other.poll(NOW+8).state, "editing")
 
     def test_read_only_index_respects_path_scope_archives_and_task_settings(self):
         self.append(event("task_started"), record("turn_context", {"effort": "persistent"}))
