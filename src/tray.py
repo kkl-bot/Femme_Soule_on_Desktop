@@ -76,7 +76,10 @@ class Tray:
         self.codex_menu = m.addMenu("Codex 联动")
         self.codex_menu.setStyle(self.style)
         self.linked = add(self.codex_menu, "本次启用联动", s.set_codex, True)
-        self.codex_info = [self.codex_menu.addAction("") for _ in range(4)]
+        self.path_dialog = None
+        self.location = add(self.codex_menu, "读取路径…", self.choose_location)
+        self.codex_menu.addSeparator()
+        self.codex_info = [self.codex_menu.addAction("") for _ in range(5)]
         for item in self.codex_info:
             item.setEnabled(False)
         self.card = add(self.codex_menu, "展开状态牌", self.toggle_card)
@@ -160,6 +163,8 @@ class Tray:
     def sync_codex(self):
         s, card = self.s, self.s.codex
         self.linked.setChecked(card is not None)
+        mode = "手动指定" if s.settings.codex_location else "自动检测"
+        self.location.setText(f"读取路径…　{mode}")
         self.card.setVisible(card is not None)
         self.quota.setVisible(card is not None)
         self.codex_menu.setTitle(f"Codex · {card.label}" if card else "Codex 联动")
@@ -172,6 +177,8 @@ class Tray:
                 details += [f"{w.period}　{percent(w, s.wall_clock())}" for w in status.quota.windows]
             else:
                 details.append("额度　暂无数据")
+            if status.agents:
+                details.append(f"工作中的子代理　{status.agent_count}")
             self.card.setText("收起状态牌" if card.opened else "展开状态牌")
             self.card.setEnabled(s.can_show_codex)
             self.quota.setEnabled(not s.hidden and not s.passthrough and not s.link.request.pending)
@@ -179,6 +186,21 @@ class Tray:
             item.setVisible(i < len(details))
             if i < len(details):
                 item.setText(details[i])
+
+    def choose_location(self):
+        from .codex_location import CodexLocationDialog
+        if self.path_dialog is None:
+            self.path_dialog = CodexLocationDialog(self.s)
+            self.path_dialog.finished.connect(self._location_closed)
+        self.s.menu_open = True
+        self.path_dialog.showNormal()
+        self.path_dialog.raise_()
+        self.path_dialog.activateWindow()
+
+    def _location_closed(self):
+        self.path_dialog = None
+        self.s.menu_open = self.menu.isVisible()
+        self.s.idle.reset(self.s.clock())
 
     def toggle_card(self):
         if self.s.codex:
@@ -190,7 +212,7 @@ class Tray:
         self.sync()
 
     def close_menu(self):
-        self.s.menu_open = False
+        self.s.menu_open = self.path_dialog is not None
         self.s.idle.reset(self.s.clock())
 
     def toggle(self):

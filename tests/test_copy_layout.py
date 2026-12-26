@@ -13,9 +13,10 @@ from PySide6.QtWidgets import QApplication
 from src.cards import Cards
 from src.codex_card import CodexCard, MOODS
 from src.codex_feed import Limit, Quota, Status
-from src.dialogue import OFFERS, REPLIES, STAMPS, VISIT
+from src.dialogue import (CODEX_OPENING, CODEX_REPLIES, CODEX_TOASTS, OFFERS, REPLIES,
+                          STAMPS, VISIT)
 from src.drinks import DRINK_LINES
-from src.layout import ORDER_SIDE
+from src.layout import ORDER_ABOVE, ORDER_SIDE
 from src.table import STAMP_INKS
 
 
@@ -82,6 +83,22 @@ class CopyLayoutTests(unittest.TestCase):
             card.draw(self.ui, ORDER_SIDE)
             card.react(1)
             card.draw(self.ui, ORDER_SIDE)
+
+    def test_codex_replies_clear_the_sparks_and_each_alert_fits_both_panel_layouts(self):
+        for line in (*CODEX_OPENING, *CODEX_TOASTS, *(entry[2] for entry in CODEX_REPLIES.values())):
+            self.ui.line(line, 288)
+            _, rect, bounds = self.p.labels[-1]
+            self.assertTrue(rect.adjusted(22, 0, -22, 0).contains(bounds), line)
+        for state, request in (("waiting", "question"), ("waiting", "approval"), ("failed", "")):
+            card = CodexCard(connected_at=500)
+            card.update(Status("working", started=501), "", 1, react=True)
+            card.update(Status(state, started=501, request=request), "", 2, react=True)
+            self.assertTrue(card.alert)
+            card.prepare(2, 502)
+            card.draw(self.ui, ORDER_SIDE)
+            card.opened = True
+            for area in (ORDER_ABOVE, ORDER_SIDE):
+                card.draw(self.ui, area)
 
     def test_offers_and_replies_clear_the_card_edges_and_stars(self):
         for level in OFFERS:

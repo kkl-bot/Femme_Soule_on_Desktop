@@ -16,6 +16,15 @@ def read_settings(payload: bytes) -> Settings:
 
 
 class SettingsTests(unittest.TestCase):
+    def test_manual_codex_location_can_be_offline_but_must_be_a_safe_absolute_string(self):
+        location = str(Path.cwd() / "不存在　的目录" / "sessions")
+        for value in (location, None, 1, {}, [], "", "relative", location + "\0", location + "\ud800"):
+            with self.subTest(value=value):
+                data = {"percent": 125, "codex_location": value}
+                expected = location if value == location else ""
+                self.assertEqual(read_settings(json.dumps(data).encode()),
+                                 Settings(percent=125, codex_location=expected))
+
     def test_coasters_from_before_the_rename_keep_the_same_choice(self):
         for stored, expected in (("搞定了", "吞下痛苦"), ("撑过了", "畏惧痛苦"),
                                  ("吞下痛苦", "吞下痛苦"), ("畏惧痛苦", "畏惧痛苦"),

@@ -247,7 +247,8 @@ class Desk(Floating):
         self.phase, self.now = phase, now
         b = self.b
         self.codex = codex
-        card = codex.prepare(now, wall) if codex else None
+        card = codex.prepare(now, wall, perform=phase == "home" and not self.caption,
+                             reduced=self.settings.reduced) if codex else None
         table_state = self.tabletop.update(b, now, self.settings.reduced, elapsed if phase == "closing" else None)
         self.indicator = b.drink.indicator(now, self.settings.reduced) if b.drink else None
         self.opacity = 1.0
@@ -278,7 +279,9 @@ class Desk(Floating):
             if self.settings.reduced:
                 # Some pratfalls end on a transparent frame.
                 dt = 0 if loop else CLIP_MS[clip] * .0006
-                if b.drink and clip == "Drink_C2":
+                if codex and codex.carrying_cup:
+                    dt = 0.25 if clip.startswith("Drink_") else min(.9, CLIP_MS[clip] / 1000)
+                elif b.drink and clip == "Drink_C2":
                     # Avoid the silhouette mid-sip and keep both hands in the final pose.
                     dt = CLIP_MS[clip] / 1000 if b.drink.step.cue == "pose" else .25
                 elif clip == "Standby_C07":
@@ -297,6 +300,8 @@ class Desk(Floating):
         if self.passthrough:
             self.hint = ""
         bounds = QRectF(-176, -247, 352, 247)
+        if codex and codex.alert:
+            bounds.setTop(-287)
         if b.mode == "order" or (codex and codex.opened):
             bounds = bounds.united(space.order.adjusted(-2, -2, 2, 5))
         if b.drink:
@@ -345,7 +350,7 @@ class Desk(Floating):
             return "head" if self.actor is not None and opaque(self.actor, self.actor_rect, pt) else ""
         if self.b.mode not in ("idle", "sit", "reply"):
             return ""
-        if opaque(self.assets.cup, glass(), pt):
+        if not (self.codex and self.codex.carrying_cup) and opaque(self.assets.cup, glass(), pt):
             return "cup"
         if self.actor is not None and opaque(self.actor, self.actor_rect, pt):
             clip = self.codex.clip if self.codex and self.codex.clip else self.b.clip
@@ -363,6 +368,8 @@ class Desk(Floating):
         ui = Cards(p, self.hover, self.buttons)
         p.setRenderHint(QPainter.SmoothPixmapTransform, False)
         self.tabletop.draw_props(p)
+        if self.codex:
+            self.codex.draw_props(ui, self.space.order)
         if self.cups:
             for cup in sorted(self.cups, key=lambda c: c.y):
                 p.drawImage(glass(cup.x, cup.y), self.assets.cup)
@@ -391,19 +398,21 @@ class Desk(Floating):
             p.rotate(0 if self.settings.reduced else 360*t)
             p.drawImage(glass(0, 20), self.assets.cup)
             p.restore()
-        elif not self.b.game and not self.b.drink:
+        elif not self.b.game and not self.b.drink and not (self.codex and self.codex.carrying_cup):
             p.drawImage(glass(), self.assets.cup)
             if self.hover in ("cup", "recall"):
                 ui.spark(20, -54, 6)
         p.drawImage(TABLE, self.tabletop.counter)
         if self.hover == "bell" and self.b.mode in ("idle", "sit", "reply"):
             ui.spark(-89, -60, 5)
-        if self.caption:
-            ui.line(self.caption, 240)
-        elif self.codex:
+        if self.codex:
             self.codex.draw(ui, self.space.order)
-            if self.hint and not self.codex.opened and not self.codex.line:
+            if self.caption and not self.codex.opened:
+                ui.line(self.caption, 240)
+            elif self.hint and not self.codex.opened and not (self.codex.line or self.codex.alert):
                 ui.line(self.hint, 252, GOLD)
+        elif self.caption:
+            ui.line(self.caption, 240)
         elif self.phase in ("home", "away"):
             ui.overlay(self.b, self.now, self.space.order, self.assets, self.settings.remember,
                        self.hint, self.indicator)

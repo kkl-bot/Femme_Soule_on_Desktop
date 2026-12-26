@@ -62,3 +62,44 @@ CONFIDENCES = (
     "你明明可以去别的地方，却来找我了呢。",
 )
 AFTER_TOAST = (*CONFIDENCES, "今天的干杯，我想记久一点。")
+
+# The desk explains Codex in its labels. Femme calls it a round at the bar.
+CODEX_OPENING = ("嘻嘻，Darling，又来陪我赌一杯？", "这回也坐我对面，好不好？")
+CODEX_TOASTS = ("Darling，你赢啦！这杯我喝！", TOAST, "欸嘿嘿，再陪我喝一杯嘛。")
+CODEX_ALERTS = {
+    "question": "呐，Darling，轮到你选啦。",
+    "approval": "Darling，这一杯接不接呀？",
+    "failed": "哼，这局不算。再陪我一局嘛。",
+}
+CODEX_ASIDES = {
+    "working": "先说好，输了可要喝哦？",
+    "thinking": "嘘……我才没偷看你的杯子。",
+    "running": "别眨眼，杯子要换位啦。",
+    "editing": "写个名字嘛。……写谁的？",
+    "checking": "奇怪，刚才那杯藏哪儿啦？",
+    "compacting": "说好永远陪我……记在哪页啦？",
+    "planning": "规矩嘛……喝醉了再说！",
+    "reviewing": "嘻嘻，被我抓到就得罚一杯。",
+    "sleeping": "只眯一会儿……不许走哦。",
+    "replying": "写给Darling的，不许偷看！",
+    "done": "嘻嘻，赢了还要陪我哦。",
+    "stopped": "没喝完的，就留到下次吧。",
+}
+
+# Player-initiated replies never act on the underlying task.
+CODEX_REPLIES = {
+    "done": ("碰个杯", "Cheers_A", "叮！这回，可是你先举杯的哦。"),
+    "failed": ("安慰她", "Standby_A08", "嗯。Darling还在就好。"),
+    "waiting": ("陪她等", "Standby_A04", "你慢慢选。反正我有的是时间。"),
+    "compacting": ("夹朵玫瑰", "Standby_A14", "嘻嘻，这一页可不许忘。"),
+    "thinking": ("给点灵感", "ProposalAccepted_B", "想到了！……咦，刚才在想什么？"),
+    "editing": ("递支笔", "Standby_A13", "呐，把你的名字写在我旁边嘛。"),
+    "checking": ("一起找找", "Standby_A07", "先找找我的酒杯去哪儿了。"),
+    "planning": ("盖个章", "ProposalAccepted_B", "盖了章，可就不许赖账啦。"),
+    "reviewing": ("抓到啦", "Standby_A15", "才没偷换！……就换了一次。"),
+    "sleeping": ("叫醒她", "Standby_A07", "嗯？……我梦见你又来啦。"),
+    "replying": ("收下信", "Standby_A15", "拆开就不许退了哦。"),
+    "agents": ("数酒杯", "Standby_A03", "一人一杯。Darling这杯我来倒！"),
+    "working": ("给她打气", "ProposalAccepted_A", "欸嘿嘿，再夸我一句嘛！"),
+    "idle": ("打个招呼", "Standby_A15", "Darling，老位子给你留着呢。"),
+}

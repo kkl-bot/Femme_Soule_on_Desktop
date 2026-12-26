@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 from time import time
 
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import QFileSystemWatcher, QObject, QProcess, QTimer, Signal
 
 from .codex_feed import CodexFeed, Status, read_quota
 
@@ -119,6 +119,8 @@ class CodexLink(QObject):
         self.feed = feed or CodexFeed()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="codex-status")
         self._future = None
+        self._dirty = False
+        self._watcher = None
         self._local = Status()
         self._online = None
         self._notice = ""
@@ -130,13 +132,25 @@ class CodexLink(QObject):
         self.request.finished.connect(self._received)
 
     def start(self):
+        signals = getattr(self.feed, "signals", None)
+        if signals and signals.is_dir():
+            # Hooks atomically replace their markers. Watch the directory,
+            # not a particular turn file that may not even exist yet.
+            self._watcher = QFileSystemWatcher([str(signals)], self)
+            self._watcher.directoryChanged.connect(self._wake)
         self._poll()
+
+    def _wake(self, _path):
+        # An in-flight poll may have already passed the changed file.
+        self._dirty = True
+        self._timer.start(0)
 
     def _poll(self):
         if self._future is None:
+            self._dirty = False
             self._future = self._pool.submit(self.feed.poll)
         if not self._future.done():
-            self._timer.start(80)
+            self._timer.start(25 if self._watcher else 80)
             return
         try:
             self._local = self._future.result()
@@ -144,7 +158,7 @@ class CodexLink(QObject):
             self._local = Status("unavailable")
         self._future = None
         self._publish()
-        self._timer.start(1000)
+        self._timer.start(0 if self._dirty else 1000)
 
     def refresh_quota(self):
         if not self.request.pending and self.request.process.state() == QProcess.NotRunning:
@@ -167,6 +181,10 @@ class CodexLink(QObject):
             self.changed.emit(*self._last)
 
     def stop(self):
+        if self._watcher is not None:
+            self._watcher.directoryChanged.disconnect(self._wake)
+            self._watcher.deleteLater()
+            self._watcher = None
         self._timer.stop()
         self.request.stop()
         self._pool.shutdown(wait=False, cancel_futures=True)

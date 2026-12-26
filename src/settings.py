@@ -32,6 +32,7 @@ class Settings:
     coaster: dict[str, str] | None = None
     edge: str = "bottom"
     buzz: BuzzState | None = None
+    codex_location: str = ""
 
     @classmethod
     def load(cls, path: Path) -> "Settings":
@@ -49,6 +50,12 @@ class Settings:
                     setattr(settings, name, data[name])
             if data.get("edge") in EDGES:
                 settings.edge = data["edge"]
+            # A temporarily missing drive must not reset a manual selection.
+            # Loading ordinary preferences never probes a Codex directory.
+            location = data.get("codex_location")
+            if (isinstance(location, str) and Path(location).is_absolute()
+                    and not any(ord(c) < 32 or "\ud800" <= c <= "\udfff" for c in location)):
+                settings.codex_location = location
             settings.buzz = Buzz.parse(data.get("buzz"))
             card = data.get("coaster")
             if settings.remember and isinstance(card, dict) and isinstance(card.get("stamp"), str):

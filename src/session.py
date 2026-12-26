@@ -80,30 +80,63 @@ class Session(QObject):
 
     @property
     def can_show_codex(self):
-        return (self.codex is not None and self.can_leave and not self.opening
-                and not self.behavior.message and not self.desk.caption)
+        return (self.codex is not None and not self.hidden and not self.passthrough and not self.opening
+                and self.behavior.can_roam and not self.behavior.message)
+
+    @property
+    def can_perform_codex(self):
+        return self.can_show_codex and self.phase == "home" and not self.desk.caption
 
     def set_codex(self, enabled, *, feed=None):
         """Opt in for this run only. The ordinary edition starts without a feed."""
         if enabled == (self.codex is not None):
             return
         if enabled:
-            from .codex_card import CodexCard
-            from .codex_link import CodexLink
-            self.codex = CodexCard(self.wall_clock())
-            self.link = CodexLink(self, feed=feed)
-            self.link.changed.connect(self._codex_update)
-            self.link.start()
+            self._start_codex(feed)
         else:
-            self.link.stop()
-            self.link.deleteLater()
-            self.link = self.codex = None
+            self._stop_codex()
+        self.changed.emit()
+
+    def _start_codex(self, feed=None, *, opened=False):
+        from .codex_card import CodexCard
+        from .codex_feed import CodexFeed
+        from .codex_link import CodexLink
+        if feed is None:
+            feed = CodexFeed.from_location(self.settings.codex_location)
+        self.codex = CodexCard(self.wall_clock())
+        self.codex.opened = opened
+        self.link = CodexLink(self, feed=feed)
+        self.link.changed.connect(self._codex_update)
+        self.link.start()
+
+    def _stop_codex(self):
+        self.link.changed.disconnect(self._codex_update)
+        self.link.stop()
+        self.link.deleteLater()
+        self.link = self.codex = None
+
+    def set_codex_location(self, location):
+        """Apply a validated local source, keeping the per-run opt-in unchanged."""
+        previous = self.settings.codex_location
+        if location == previous:
+            return
+        self.settings.codex_location = location
+        try:
+            if self.path is not None:
+                self.settings.save(self.path)
+        except OSError:
+            self.settings.codex_location = previous
+            raise
+        if self.codex:
+            opened = self.codex.opened
+            self._stop_codex()
+            self._start_codex(opened=opened)
         self.changed.emit()
 
     def _codex_update(self, status, notice):
         if self.codex:
             self.codex.update(status, notice, self.clock(),
-                              react=self.can_show_codex and not self.desk.pressed)
+                              react=self.can_perform_codex and not self.desk.pressed)
             self.changed.emit()
 
     def _codex_action(self, key, now):
@@ -112,8 +145,10 @@ class Session(QObject):
         if key == "codex:refresh":
             self.link.refresh_quota()
         elif self.can_show_codex:
-            if key == "codex:react":
+            if key == "codex:react" and self.can_perform_codex:
                 self.codex.react(now)
+            elif key == "codex:ack":
+                self.codex.acknowledge()
             elif key == "codex:open":
                 self.codex.opened = True
             elif key in ("codex:close", "cancel"):
@@ -158,6 +193,8 @@ class Session(QObject):
 
     def _phase(self, phase, now):
         self.phase, self.since = phase, now
+        if phase != "home" and self.codex:
+            self.codex.silence()
         if phase == "away":
             self.return_at = now + TRIP_SECONDS
         else:
@@ -481,8 +518,9 @@ class Session(QObject):
                 self.edge.hide()
             return
         self.edge.hide()
-        if (not self.can_leave or self.menu_open or self.settings.reduced or self.desk.pressed
-                or (self.codex and (self.codex.opened or self.codex.line))):
+        # A background task, its card and all cosmetic reactions leave the
+        # patrol clock untouched. Only direct interaction resets idle time.
+        if not self.can_leave or self.menu_open or self.settings.reduced or self.desk.pressed:
             self.idle.reset(now)
         elif self.idle.due(now, self.settings.frequency / 100):
             self.leave()

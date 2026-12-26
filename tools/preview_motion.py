@@ -14,13 +14,14 @@ sys.path.insert(0, str(ROOT))
 
 from PIL import Image
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QFontDatabase, QImage, QMouseEvent, QPainter, QPen, QPolygonF
+from PySide6.QtGui import (QColor, QFontDatabase, QImage, QMouseEvent, QPainter, QPen,
+                           QPolygonF, QRadialGradient)
 from PySide6.QtWidgets import QApplication
 
 from src.assets import Assets
 from src.animations import Idle
 from src.behavior import Behavior
-from src.cards import Cards, GOLD, INK, PINK, PLUM
+from src.cards import Cards, CREAM, GOLD, INK, LEFT, PINK, PLUM
 from src.codex_card import CodexCard
 from src.codex_feed import Limit, Quota, Status
 from src.layout import Layout, ORDER_SIDE
@@ -387,35 +388,90 @@ def roaming(assets):
 
 
 def codex_trip(assets):
-    """Demonstration values only. Rendering previews never opens real sessions."""
-    desk = Desk(assets, Behavior(0, Random(2)), Settings())
-    card = CodexCard()
-    space = Layout(QPointF(476, 460), 1.2, ORDER_SIDE)
-    epoch = 1798130400
+    """Drive the real desk, card, patrol and completion timeline with synthetic events."""
+    from src.codex_link import CodexLink
+    now, epoch = 0., 1798130400
     quota = Quota((Limit(300, 68, epoch + 4500), Limit(10080, 82, epoch + 320000)), epoch)
-    stages = {0: "thinking", 3200: "editing", 6400: "running", 8400: "waiting", 10600: "done"}
-    try:
-        for ms in range(0, 14520, STEP_MS):
-            now = ms / 1000
-            if ms in stages:
-                status = Status(stages[ms], "gpt-6.3-astra", "persistent", epoch - 148,
-                                epoch + now, quota)
-                card.update(status, "", now, react=True)
-            if ms == 1280:
-                card.opened = True
-            if ms == 4840:
-                card.react(now)
-            if ms == 12960:
-                card.opened = False
-            desk.b.tick(now)
-            desk.present(space, now, codex=card, wall=epoch+now)
-            canvas = capture(724, 492, desk)
-            with QPainter(canvas) as painter:
-                ui = Cards(painter, "", {})
-                ui.text(QRectF(50, 23, 247, 28), "Codex 联动演示 · 模拟任务与额度", 14, PLUM, True)
-            yield canvas
-    finally:
-        desk.hide()
+    # All times land on a 40 ms frame. The second question arrives mid-patrol.
+    stages = {0: ("working", 0), 1200: ("thinking", 0), 3000: ("compacting", 0),
+              8040: ("thinking", 1), 8880: ("thinking", 3), 9880: ("editing", 5),
+              11400: ("checking", 3), 12400: ("waiting", 2), 15400: ("running", 0),
+              17400: ("waiting", 0), 19000: ("reviewing", 0), 21320: ("replying", 0),
+              24000: ("done", 0)}
+    chapters = [(0, "她在陪你想", "Codex 思考时，她照常待机。"),
+                (3000, "压缩上下文", "她把前面的故事，悄悄翻了一遍。"),
+                (8040, "一人一杯", "每个工作中的子代理，都有自己的酒杯。"),
+                (12400, "轮到你了", "回到 Codex 回答，桌宠只负责提醒。"),
+                (15400, "离桌巡游", "她继续逛，桌上的信息牌照常更新。"),
+                (21320, "Codex 状态牌", "模型、思考模式与额度"),
+                (24000, "敬这一局", "举起杯，再一口喝完。")]
+    with (patch.object(Settings, "load", return_value=Settings(percent=150)),
+          patch.object(CodexLink, "start"), patch("src.roam.visible_windows", return_value=[]),
+          patch("src.session.QCursor") as cursor):
+        cursor.pos.return_value = QPointF(-500, -500)
+        s = Session(assets, None, clock=lambda: now, wall_clock=lambda: epoch+now, fullscreen=lambda _: False)
+        s.screen = SimpleNamespace(availableGeometry=lambda: QRect(0, 0, 960, 540))
+        s.space = Layout(QPointF(650, 518), 1.5, ORDER_SIDE)
+        s.last_screen_check = float("inf")
+        s.roamer = Roamer(Random(1))
+        s.set_codex(True, feed=SimpleNamespace())
+        s.codex = CodexCard(epoch, rng=Random(4))
+        s.refresh()
+        s.link.changed.emit(Status(), "")
+        backdrop = QImage(960, 540, QImage.Format_RGBX8888)
+        with QPainter(backdrop) as p:
+            glow = QRadialGradient(660, 370, 630)
+            for at, color in ((0, "#714054"), (.48, "#472a48"), (1, "#23182f")):
+                glow.setColorAt(at, QColor(color))
+            p.fillRect(backdrop.rect(), glow)
+            ui = Cards(p, "", {})
+            for x, y, r in ((40, 50, 8), (426, 156, 5), (476, 208, 3),
+                            (852, 275, 6), (892, 332, 3), (894, 82, 4)):
+                ui.spark(x, y, r, GOLD)
+        try:
+            for ms in range(0, 29600, STEP_MS):
+                now = ms / 1000
+                if ms in stages:
+                    state, count = stages[ms]
+                    status = Status(state, "gpt-6.3-astra", "persistent", epoch, epoch+now, quota,
+                                    tuple(map(str, range(count))), request="question" if state == "waiting" else "",
+                                    turn_id="demo")
+                    s.link.changed.emit(status, "")
+                if ms == 15400 and not s.leave("auto"):
+                    raise RuntimeError("No patrol route")
+                if ms == 19320:
+                    s.recall(manual=False)
+                if ms in (4720, 21320):
+                    s.action("codex:open")
+                if ms == 5600:
+                    s.action("codex:react")
+                if ms in (6840, 24000):
+                    s.action("codex:close")
+                s.refresh()
+                canvas = backdrop.copy()
+                with QPainter(canvas) as p:
+                    ui = Cards(p, "", {})
+                    index = max(i for i, (start, _, _) in enumerate(chapters) if start <= ms)
+                    _, title, subtitle = chapters[index]
+                    if s.codex.opened:
+                        caption = "夹朵玫瑰" if s.codex.prop == "book" else title
+                        note = "给这页留个记号" if s.codex.prop == "book" else subtitle
+                        ui.text(QRectF(548, 45, 370, 52), caption, 32, CREAM, True)
+                        ui.text(QRectF(548, 97, 370, 30), note, 17, PINK, True)
+                        ui.text(QRectF(548, 129, 370, 27), "模拟任务与额度", 14, "#cea9c1")
+                    else:
+                        ui.text(QRectF(61, 30, 330, 40), "万魔殿   /   Codex 联动", 20, GOLD, True, LEFT)
+                        ui.text(QRectF(41, 145, 365, 70), title, 42, CREAM, True, LEFT)
+                        ui.text(QRectF(43, 219, 385, 38), subtitle, 17, PINK, False, LEFT)
+                        ui.text(QRectF(42, 309, 326, 27), "模拟任务与额度", 14, "#cea9c1", False, LEFT)
+                        for j in range(len(chapters)):
+                            ui.box(QRectF(44 + 44*j, 285, 35, 4), GOLD if j <= index else "#644059", radius=2)
+                    for window in (s.desk, s.walker):
+                        if window.isVisible():
+                            window.render(p, window.pos())
+                yield canvas
+        finally:
+            s.stop()
 
 
 def encode(name, source):
